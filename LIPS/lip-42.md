@@ -47,13 +47,29 @@ The key component of ValMart's architecture is the concept of weight boost provi
 
 ##### Weight Calculation Mechanism
 
-The total weight of a Node Operator is calculated as the product of its base weight and all applicable weight multipliers:
+The total weight of a Node Operator is the product of its base weight, its share in the Node Operator Group and two combined weight multipliers:
 
 $$
-TotalWeight = BaseWeight_{Type} \times \prod_{i \in PerNodeOperator} M_i(NO) \times \prod_{j \in MaxPerGroup} \max_{k \in Group} M_j(k)
+TotalWeight_{NO} = BaseWeight_{Type} \times Share_{NO} \times M_{NO} \times M_{Group}
 $$
 
-where $M_i(k)$ is the weight multiplier returned by provider $i$ for Node Operator $k$.
+$BaseWeight_{Type}$ is the weight of the Node Operator's type. $Share_{NO}$ is the Node Operator's share in its Node Operator Group as defined in [LIP-33](./lip-33.md#sub-node-operator-weights).
+
+In the multipliers below, $M_i(k)$ is the weight multiplier returned by provider $i$ for Node Operator $k$.
+
+$M_{NO}$ combines the providers in `PerNodeOperator` mode, each applied to the Node Operator itself:
+
+$$
+M_{NO} = \prod_{i \in PerNodeOperator} M_i(NO)
+$$
+
+$M_{Group}$ combines the providers in `MaxPerGroup` mode. Each of them contributes the largest multiplier it returns across the Node Operators of the group, so every Node Operator in the group gets the same $M_{Group}$:
+
+$$
+M_{Group} = \prod_{j \in MaxPerGroup} \max_{k \in Group} M_j(k)
+$$
+
+Every Node Operator in the group counts towards the maximum, including one whose total weight is zero because of a zero base weight, a zero share or a zero multiplier from another provider.
 
 MetaRegistry triggers a recalculation of this total weight under two scenarios:
 
@@ -79,7 +95,7 @@ Adding or removing a provider, as well as changing the provider's multiplier con
 
 Node Operators can lock their LDO tokens to indicate alignment with the protocol's long-term interests.
 
-Depositing LDO starts a lock period during which the tokens cannot be withdrawn. Additional deposits restart the lock period. Once the lock period ends, the tokens can be unlocked and withdrawn by the Node Operator. Withdrawals do not restart the lock period. If the Node Operator has no active and depositable keys, the lock period is ignored, and LDO tokens can be withdrawn immediately.
+Depositing LDO starts a lock period during which the tokens cannot be withdrawn. Additional deposits restart the lock period. Once the lock period ends, the tokens can be unlocked and withdrawn by the Node Operator. Withdrawals do not restart the lock period. If the Node Operator has no active and depositable keys and is not part of a Node Operator Group, the lock period is ignored, and LDO tokens can be withdrawn immediately.
 
 Lock period duration is configurable and determined by the DAO via `DEFAULT_ADMIN_ROLE`.
 
@@ -125,7 +141,7 @@ Example:
 | From Qx to less than Rx    | Mx                |
 | From Rx and above          | Nx                |
 
-It is assumed that 1 < Q < R and 1 < M < N.
+It is assumed that 1 ≤ Q < R and 1 < M < N.
 
 #### Custom Fee Provider (`CustomFeeRegistry.sol`)
 
@@ -163,7 +179,7 @@ It is assumed that 0 < Q < R, 1 < M < N, and Q and R are integers.
 
 Poor performance, standard node operator protocol (SNOP) violations, and other misbehavior by Node Operators should have a clear reflection in their stake allocation weight. Node Operator Strikes Provider is the way to achieve this accountability. Weight multipliers in this provider are below 1 and decrease as the number of active strikes increases. This effectively means that more strikes leads to a decrease in the total stake allocation weight for the Node Operator.
 
-The overseeing party (likely CMC - Curated Module Committee) can issue strikes to Node Operators and remove already issued strikes via `STRIKES_COMMITTEE_ROLE`. Each strike is an independent record that comes with the category, description, and lifetime. Category and description provide context for the strike, while the lifetime determines how long the strike affects the Node Operator's stake allocation weight.
+The overseeing party (likely CMC - Curated Module Committee) can issue strikes to Node Operators and remove already issued strikes via `STRIKES_COMMITTEE_ROLE`. Each strike is an independent record that comes with the category, description, and lifetime. Category and description provide context for the strike, while the lifetime determines the minimum duration the strike affects the Node Operator's stake allocation weight, unless the overseeing party removes it earlier.
 
 Expired strikes are not removed automatically and keep affecting the stake allocation weight until removed. Once a strike has expired, anyone (typically the Node Operator) can remove all expired strikes of the Node Operator in a single transaction via the permissionless `removeExpiredStrikes` method, restoring the stake allocation weight.
 
@@ -191,9 +207,9 @@ Since [LIP-33](./lip-33.md) implementation, slashing penalties in CMv2 and CSM a
 
 It is proposed to replace the current Easy Track-based slashing penalty mechanism with an immediate automatic slashing penalty system. Once a validator is marked as slashed on CL, a permissionless proof can be delivered to the staking module. Upon delivery, a fixed penalty is applied immediately ensuring timely compensation of the approximate projected losses for stETH holders. Base value for the penalty is set per Node Operator type (new parameter in `ParametersRegistry` contract) upon contracts deployment and can be changed by the DAO later. To ensure fair penalization, `keyAllocatedBalance` is used to scale base penalty according to the amount of stake allocated to the particular validator key.
 
-The base penalty is calibrated to cover the direct losses of an isolated slashing and the missed rewards until the validator becomes withdrawable under normal exit queue conditions, using a `2048 ETH` validator as a reference, and is scaled linearly to the balance of the slashed validator. Additional losses, such as correlation penalties or missed rewards due to a longer withdrawal delay, are expected to be reported in a form of a [General Delayed Penalty](./lip-33.md#general-penalty-with-confirmation) if needed. Since the settlement of the General Delayed Penalty is Easy Track gated, the trust assumptions for these additional losses remain unchanged compared to the LIP-33 approach. The fixed penalty itself, in turn, is applied automatically upon a permissionless proof without an Easy Track motion, and is bounded by the DAO-set parameter.
+The base penalty is calibrated to cover the direct losses of an isolated slashing and the missed rewards until the validator becomes withdrawable under normal exit queue conditions, using a `2048 ETH` validator as a reference, and is scaled linearly to the balance of the slashed validator. The parameter holds the penalty for a `32 ETH` validator, so a `2048 ETH` validator pays 64 times this value. Additional losses, such as correlation penalties or missed rewards due to a longer withdrawal delay, are expected to be reported in a form of a [General Delayed Penalty](./lip-33.md#general-penalty-with-confirmation) if needed. Since the settlement of the General Delayed Penalty is Easy Track gated, the trust assumptions for these additional losses remain unchanged compared to the LIP-33 approach. The fixed penalty itself, in turn, is applied automatically upon a permissionless proof without an Easy Track motion, and is bounded by the DAO-set parameter.
 
-To ensure that CMC and CSMC have sufficient time to determine and report additional losses, the Node Operator cannot claim any excess bond, including staking rewards and fee split payouts, until 14 days after the slashed validator's `withdrawable_epoch`. If several slashed validators are reported for the same Node Operator, the furthest of these deadlines applies, so a later report can extend the restriction but never shorten it.
+To ensure that CMC and CSMC have sufficient time to determine and report additional losses, the Node Operator cannot claim any excess bond, including staking rewards and fee split payouts, until 14 days after the slashed validator's `withdrawable_epoch` or after the report, whichever is later. If several slashed validators are reported for the same Node Operator, the furthest of these deadlines applies, so a later report can extend the restriction but never shorten it.
 
 In CMv2, while bond claims are blocked, the Node Operator is also excluded from top-up allocation. Otherwise, the removal of the slashed validator's stake from the Node Operator's balance would increase its allocation imbalance and direct top-ups to the Node Operator that was just slashed. Initial `32 ETH` deposits remain unaffected since their impact on stake allocation is minimal.
 
@@ -216,6 +232,8 @@ The following methods and flows will be removed:
 
 `ExitPenalties.sol` sole responsibility post LIP-42 is to handle validator strike ejection penalties.
 
+Late exit penalties and exit request fees recorded before the upgrade but not yet charged are waived.
+
 #### New balance tracking mechanism for CMv2
 
 > This feature applies to CMv2 only. CSM keeps the mechanism covered in [LIP-33](./lip-33.md).
@@ -235,19 +253,11 @@ Outgoing consolidations and full withdrawals are considered terminal event in th
 
 More details in a [separate document](https://hackmd.io/@lido/new-balance-tracking-for-cmv2).
 
-#### Exit balance deficit penalty removal for CMv2
-
-> This feature applies to CMv2 only. CSM keeps the mechanism covered in [LIP-33](./lip-33.md).
-
-Due to the transition to the new balance tracking mechanism in CMv2, the exit balance deficit penalty is removed. The new mechanism does not guarantee a reliable snapshot of the validator's balance. Hence, exit balance deficit can not be calculated reliably.
-
-Since CMv2 already assumes an overseeing committee (CMC) for reliable operation, it is assumed that a balance deficit that occurred due to validator underperformance is penalized manually using [General Delayed Penalty mechanism](./lip-33.md#general-penalty-with-confirmation). Balance deficit due to slashing is already handled using [dedicated Easy Track flow](./lip-33.md#slashed-validators).
-
 #### Updated `Verifier` contract for CMv2 to support partial withdrawals and new balance tracking mechanism
 
 > This feature applies to CMv2 only. CSM keeps the version of `Verifier` covered in [LIP-33](./lip-33.md).
 
-Due to significant changes in the balance tracking mechanism, CMv2 will have it's own version of the `Verifier` contract called `CuratedVerifier` featuring the following methods:
+LIP-33 introduced `CuratedVerifier` for CMv2. LIP-42 changes it as follows:
 
 ##### `processSlashedProof`
 
@@ -255,9 +265,7 @@ This method is identical to the LIP-33 version.
 
 ##### `processValidatorWithdrawnProof`
 
-Unlike LIP-33 `processWithdrawalProof`, this method does not require a proof of the full withdrawal event from the CL. Instead, it only requires a proof that the validator's `withdrawable_epoch` has been reached. The actual withdrawal event is no longer required due to the removal of the exit balance deficit penalty.
-
-This method reports a terminal event in the validator's lifecycle to `CuratedModule` for validators that have exited or were consolidated.
+This method is identical to the LIP-33 version.
 
 ##### `processBalanceProof`
 
@@ -345,8 +353,6 @@ Instances of `LidoGovernanceLockVault.sol` are deployed using [BeaconProxy](http
 CMC can block a Node Operator from receiving deposits by issuing an excessive number of strikes. Since the stake allocation weight also determines the Node Operator's target stake, excessive strikes can also lead to the withdrawal of the Node Operator's existing stake via active rebalancing (see [LIP-38](./lip-38.md)). This risk is accepted. CMC is expected to issue strikes only within its determined mandate.
 
 ### Known Issues
-
-[LIP-33](./lip-33.md) mentions ["Permissionless withdrawal reporting vulnerability"](./lip-33.md#permissionless-withdrawal-reporting-vulnerability). This issue is no longer applicable to CMv2 due to the removal of the penalty applied upon validator exit and calculated based on the recorded validator balance. This penalty was initially introduced in CSM, a highly autonomous and permissionless staking module. CMv2, in turn, assumes a dedicated overseeing committee (CMC) responsible for monitoring the module's performance and acting accordingly (reporting general delayed penalties for cases of poor performance, see [snapshot vote](https://snapshot.org/#/s:lido-snapshot.eth/proposal/0xa4179234377bab093a8ee46da0f430d51bb343d00ca74ce8bf1d7d8cdb0db9dd)). Hence, the vulnerable mechanism is no longer needed in CMv2 and is removed in this LIP.
 
 #### Race condition in `keyAllocatedBalance` updates between top-ups and partial withdrawals
 
