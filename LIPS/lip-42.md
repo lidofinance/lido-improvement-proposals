@@ -234,6 +234,14 @@ The following methods and flows will be removed:
 
 Late exit penalties and exit request fees recorded before the upgrade but not yet charged are waived.
 
+#### Double strikes for severe underperformance
+
+> This feature applies to both CMv2 and CSM.
+
+Under [LIP-33](./lip-33.md#validator-ejection-due-to-strikes), the Performance Oracle gives a validator one strike for each frame in which its performance is below the performance threshold, and the validator can be ejected once its strikes reach the strikes threshold. A validator that is offline most of the time is therefore ejected no sooner than a validator that falls just below the threshold.
+
+To eject such validators earlier, the Performance Oracle gives a validator two strikes for a frame instead of one if, in addition, its attestation performance in that frame is below the double strike threshold, a new parameter in `ParametersRegistry` set per Node Operator type, like the other performance parameters. Only attestations are taken into account since they reflect the validator's liveness. Double strikes apply only to validators that were active during the whole frame.
+
 #### New balance tracking mechanism for CMv2
 
 > This feature applies to CMv2 only. CSM keeps the mechanism covered in [LIP-33](./lip-33.md).
