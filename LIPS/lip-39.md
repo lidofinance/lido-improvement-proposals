@@ -82,7 +82,7 @@ hardDecreaseBP = min(
 );
 ```
 
-Elapsed time counts as at least one day, so a discrete loss inside one frame can use the full daily rate. Increase limits are annualized percentages of `preCLBalance`, prorated by `timeElapsed`; the existing one-hour fallback is retained when the elapsed time is zero. After a missed report, the next report is measured from the last processed state, so loss and recovery are netted. The hard decrease limit grows with elapsed time up to its ceiling. The annualized increase limits apply over the full elapsed interval.
+Elapsed time counts as at least one day, so a discrete loss inside one frame can use the full daily rate. Increase limits are annualized percentages of `preCLBalance`, prorated by `timeElapsed`; the existing one-hour fallback is retained when the elapsed time is zero. After a missed report, the next report is measured from the last processed state, so loss and recovery are netted. The annualized increase limits apply over the full elapsed interval.
 
 The reported Withdrawal Vault balance is included so that ETH moved from CL to the vault is not treated as a loss. EL rewards and share burns remain outside the checked value because they are independently bounded by live on-chain state.
 
@@ -96,13 +96,13 @@ The checker enforces `0 <= soft <= hard <= MAX_BASIS_POINTS` for increases and `
 | `dailyCLRebaseDecreaseHardBPLimit` | `20 BP` per day of elapsed time | Hard decrease limit grows at this rate up to the ceiling |
 | `clRebaseDecreaseHardBPLimit` | `200 BP` per report | Ceiling of the hard decrease limit; a larger decrease always reverts, whatever the elapsed time |
 | `annualCLRebaseIncreaseSoftBPLimit` | `700 BP` annualized | Accounting Oracle-only range; approximately `1.92 BP` over 24 hours |
-| `annualCLRebaseIncreaseHardBPLimit` | `1,700 BP` annualized | Joint Accounting Oracle and committee range; approximately `4.66 BP` over 24 hours |
+| `annualCLRebaseIncreaseHardBPLimit` | `1,700 BP` annualized | Joint Accounting Oracle and committee range; also caps ordinary rewards in the per-module invariant; approximately `4.66 BP` over 24 hours |
 
 **`clRebaseDecreaseSoftBPLimit = 0 BP`.** The Accounting Oracle cannot report a CL accounting loss without the committee. Because EL rewards are excluded, a genuine CL-side loss may require the committee even when the final stETH rebase remains positive. This is deliberately more conservative than the current rolling loss allowance and allows that stateful mechanism to be removed.
 
-**`dailyCLRebaseDecreaseHardBPLimit = 20 BP`.** Even a joint compromise of the Accounting Oracle and the committee can reduce the reported CL accounting balance by at most this rate per day of elapsed time, and skipping reports does not raise it.
+**`dailyCLRebaseDecreaseHardBPLimit = 20 BP`.** Even a joint compromise of the Accounting Oracle and the committee can reduce the reported CL accounting balance by at most this rate per day of elapsed time, and skipping reports does not raise it. This bound assumes that Accounting Oracle reports are at least one day apart, as with the current frame of 225 epochs.
 
-**`clRebaseDecreaseHardBPLimit = 200 BP`.** The ceiling bounds any single report, including one after a long gap, and is reached after 10 days of elapsed time at the daily rate. The value is set by the DAO reaction time. It is not directly comparable to the production `360 BP` rolling limit.
+**`clRebaseDecreaseHardBPLimit = 200 BP`.** The ceiling bounds any single report, including one after a long gap, and is reached after 10 days of elapsed time at the daily rate. The value is chosen to cover the DAO reaction time. It is not directly comparable to the production `360 BP` rolling limit.
 
 <img src="./assets/lip-39/cl-rebase-decrease-over-time.svg" alt="Hard CL accounting rebase decrease limit against elapsed time" width="700" height="412" style="max-width: 100%; height: auto;">
 
@@ -121,7 +121,7 @@ The checker enforces `0 <= soft <= hard <= MAX_BASIS_POINTS` for increases and `
 
 ### OracleReportSanityChecker
 
-**Aggregate range check.** `Accounting` continues to call the checker, but now validates report inputs before simulation:
+**Aggregate range check.** `Accounting` continues to call the checker, but now validates report inputs before simulation. The current `_sanityChecks(...)`, which runs all checks after simulation, is split into two steps:
 
 ```text
 Accounting.handleOracleReport(...)
@@ -147,9 +147,9 @@ grossPositiveModuleDeltas
      + consolidationAllowance
 ```
 
-The existing balance-consistency, pending-balance, activation, consolidation, and module-baseline checks remain. `ordinaryCLRewardsAllowance` uses the annual positive soft limit, while `consolidationAllowance` continues to use the separate `consolidationEthAmountPerDayLimit`. Committee confirmation cannot override this invariant.
+The existing balance-consistency, pending-balance, activation, consolidation, and module-baseline checks remain. `ordinaryCLRewardsAllowance` uses the annual positive hard limit, while `consolidationAllowance` continues to use the separate `consolidationEthAmountPerDayLimit`. Committee confirmation cannot override this invariant.
 
-The duplicate aggregate `postCLValidatorsBalance` growth branch inside `_checkModuleValidatorsBalanceIncrease(...)` is removed because aggregate classification now belongs to the CL accounting rebase check. Keeping that branch would reject an increase between the soft and hard limits before the aggregate check could consult the committee.
+The duplicate aggregate `postCLValidatorsBalance` growth branch inside `_checkModuleValidatorsBalanceIncrease(...)` is removed because aggregate classification now belongs to the CL accounting rebase check. For the same reason, `ordinaryCLRewardsAllowance` uses the hard rather than the soft limit: per-module balances sum to the total validators balance, so the positive-delta sum is never below the net validators balance growth, and a soft-limit allowance would reject an increase between the soft and hard limits before the aggregate check could consult the committee. The per-module invariant therefore bounds how growth is attributed between modules, while the aggregate check alone decides whether an increase requires the committee. As a trade-off, the Accounting Oracle alone can attribute growth up to the hard limit to individual modules, which affects per-module accounting but not the total pooled ether.
 
 The global first-report bypass and `isPostMigrationFirstReportDone` state are removed because the replacement checker is activated against the existing Staking Router accounting state rather than during its migration. The existing per-module cold-start behavior is retained: a module whose stored Accounting state has both zero validator balance and zero exited count is excluded from the positive-delta sum. Balance-consistency, pending-balance, and activation checks still apply.
 
@@ -222,7 +222,9 @@ require(exists && committeeReportHash == consensusReportHash);
 
 The consensus hash is `keccak256(abi.encode(data))` and binds the committee to every field covered by Accounting Oracle consensus. Neither the hash nor the reference slot is added to report-processing interfaces, and reports inside the normal range do not access the provider.
 
-The new `SecondOpinionOracle` stores one replaceable hash per `refSlot`; writing a zero hash clears it. `SUBMIT_REPORT_HASH_ROLE` must be held by the DAO-approved on-chain threshold-controlled committee contract, rather than an individual member or relayer. Committee members must be independent from Accounting Oracle members, independently validate the complete report, and recompute its ABI-encoded hash rather than copy the Accounting Oracle consensus hash.
+The new `SecondOpinionOracle` stores one replaceable hash per `refSlot`; writing a zero hash clears it. `SUBMIT_REPORT_HASH_ROLE` must be held by the DAO-approved on-chain threshold-controlled committee contract, rather than an individual member or relayer. Committee members must be independent from Accounting Oracle members, independently validate the complete report, and recompute its ABI-encoded hash rather than copy the Accounting Oracle consensus hash. Committee members are expected to use reporting software implemented independently from the one used by Accounting Oracle members, so that a bug in a single implementation cannot lead to a confirmed exceptional report. Lido contributors do not maintain this alternative implementation; committee members create or obtain it on their own.
+
+The committee composition, its threshold, and expected response time are defined separately by the DAO. The committee is expected to monitor Accounting Oracle consensus reports and confirm exceptional reports before the frame deadline.
 
 The committee cannot submit an Accounting Oracle report or override a hard limit. Exact-hash confirmation removes field-specific tolerances and binds the committee to the complete report, but makes the exceptional path dependent on committee availability and intentionally drops compatibility with CL-only ZK providers. A future proof system would have to prove the complete Accounting Oracle report hash.
 
@@ -237,6 +239,8 @@ The committee cannot submit an Accounting Oracle report or override a hard limit
 | `LimitsList` | Keeps unrelated field positions; four fields receive new names and semantics; `dailyCLRebaseDecreaseHardBPLimit` is appended after `externalPendingBalanceCapEth` |
 | `setOracleReportLimits(...)` | Selector changes because `LimitsList` gains a field |
 | `setCLRebaseDecreaseBPLimits(...)` | New; sets the soft, daily hard, and hard decrease limits; replaces `setMaxCLBalanceDecreaseBP(...)` |
+| `setAnnualCLRebaseIncreaseBPLimits(...)` | New; sets the soft and hard increase limits; replaces `setAnnualBalanceIncreaseBPLimit(...)` and `setMaxPositiveTokenRebase(...)` |
+| `setSecondOpinionOracleAndCLBalanceUpperMargin(...)` | Replaced by `setSecondOpinionOracle(...)`, since the CL balance margin field is repurposed |
 | Checker report history | Removed and not migrated |
 | SP1-based oracle implementation | Deprecated and not adapted to the new interface |
 | RISC Zero/Boundless integration | Remains paused and is not deployed or migrated |
@@ -250,6 +254,8 @@ Four existing `LimitsList` positions receive new names and semantics:
 - `maxCLBalanceDecreaseBP` → `clRebaseDecreaseSoftBPLimit`;
 - `clBalanceOraclesErrorUpperBPLimit` → `clRebaseDecreaseHardBPLimit`.
 
+Since the units and meaning of these fields change, for example, `maxPositiveTokenRebase` uses `1e9` precision while `annualCLRebaseIncreaseHardBPLimit` is in basis points, their values are not carried over from the outgoing checker. All five CL rebase limits are set explicitly at activation.
+
 Readers of unrelated fields remain wire-compatible because their positions and types do not change. Consumers of the replaced fields, readers that decode the full `LimitsList` tuple, callers of the full-tuple setter, and decoders of `simulateOracleReport(...)` must update before activation.
 
 LIP-39 does not change the `AccountingOracle` report-processing code or `ReportData` schema. The Accounting Oracle consensus version is incremented because direct settlement can change Withdrawal Queue finalization values and therefore the consensus report hash.
@@ -258,7 +264,7 @@ LIP-39 does not change the `AccountingOracle` report-processing code or `ReportD
 
 **Some token-rate changes remain outside the ranges.** EL rewards and Burner shares are excluded because their reported amounts cannot exceed live on-chain backing. Applying the same hard limit to the final stETH rebase would let permissionless EL Rewards Vault donations block otherwise valid reports. Bad-debt internalization may also reduce the share rate without committee confirmation; its existing VaultHub controls remain unchanged.
 
-**Withdrawal Vault donations can move a report between ranges.** Withdrawal Vault value is included in the checked CL accounting balance, so genuine withdrawals can offset a CL decrease. A stateless checker cannot distinguish forced ETH from a CL withdrawal, making this a liveness risk rather than an unbacked-accounting risk.
+**Withdrawal Vault donations can move a report between ranges.** Withdrawal Vault value is included in the checked CL accounting balance, so genuine withdrawals can offset a CL decrease. A stateless checker cannot distinguish forced ETH from a CL withdrawal, making this a liveness risk rather than an unbacked-accounting risk. A donation large enough to push the increase beyond the hard limit makes reports revert until the elapsed time grows the limit enough to cover it, roughly the donated amount divided by the daily hard increase allowance. Such an attack is costly, since the donated ETH accrues to stETH holders.
 
 **Removing smoothing increases immediate market exposure.** Exceptional EL rewards and Burner requests are applied in one report. The existing 7.5 BP budget was calibrated to market conditions at the time, and current modeling finds positive gross returns for some sandwich routes below it. The proposal therefore accepts greater sandwich and downstream rate-shock exposure in exchange for removing partial settlement and its cross-report state.
 
