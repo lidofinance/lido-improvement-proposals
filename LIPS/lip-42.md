@@ -348,6 +348,24 @@ A new `ConsolidationController` contract is introduced to manage intra-module co
 
 In essence, `ConsolidationController` acts similarly to [`ConsolidationMigrator`](./lip-35.md#consolidation-migrator) introduced in LIP-35 but for consolidations within CMv2.
 
+### Off-chain tooling
+
+The features above affect the following [off-chain tools](./lip-33.md#off-chain-tools-for-csm) described in LIP-33.
+
+#### Prover bot (`CSM Bot` and `CM Bot`)
+
+- Prover bot delivers exit proofs once a validator's exit is initiated on CL, for all module instances, including the legacy 0x01 CSM ([Proof-based exit accounting](#proof-based-exit-accounting)).
+- Prover bot instance for CM delivers partial withdrawal proofs, including historical ones, and follows the new rules for balance proofs ([New balance tracking mechanism for CMv2](#new-balance-tracking-mechanism-for-cmv2)) through the dedicated `CuratedVerifier` contract.
+
+#### Performance Oracle (`CSM Oracle` and `CM Oracle`)
+
+- `CSM Oracle` and `CM Oracle` give double strikes based on the double strike threshold from `ParametersRegistry` ([Double strikes for severe underperformance](#double-strikes-for-severe-underperformance)).
+- `CM Oracle` applies each Node Operator's fee discount from `CustomFeeRegistry` as of the report's `refSlot` and counts the forgone rewards towards the rebate ([Custom Fee Provider](#custom-fee-provider-customfeeregistrysol)).
+
+#### Depositor bot
+
+- No changes are needed. The bot is still expected to run its own checks before a top-up: it skips slashed and exiting validators and takes each Node Operator's top-up budget from CMv2, which leaves out Node Operators that can't receive top-ups.
+
 ### Upgradability
 
 `ERC20LockBoostProvider.sol`, `AdditionalBondRegistry.sol`, `CustomFeeRegistry.sol`, `NodeOperatorStrikes.sol` are upgradable using [OssifiableProxy](https://github.com/lidofinance/staking-modules/blob/main/src/lib/proxy/OssifiableProxy.sol) contracts.
