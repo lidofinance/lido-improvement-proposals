@@ -11,25 +11,23 @@ created: 2026-11-26
 
 ## Simple Summary
 
-This proposal fixes several known issues in the Lido core contracts and the off-chain oracle. None of them lets anyone take funds. Three of them let a third party delay the daily oracle report or deposits, and one of them leaves a small amount of ETH locked in the withdrawal queue for good.
+This proposal fixes several known issues in the Lido core contracts and the off-chain oracle. None of them lets anyone take funds. Four of them let a third party delay the daily oracle report or deposits, and one of them leaves a small amount of ETH locked in the withdrawal queue for good.
 
 The proposal makes four changes:
 
 1. **Withdrawal Queue.** Finalization batches follow report periods, and the queue locks exactly the ETH that the finalized requests can claim, up to about 1 wei of rounding per request. The proposal also fixes three smaller bugs: a resumed `calculateFinalizationBatches` call with a spent budget reverts with `InvalidState`, a front-run `permit` makes a withdrawal request revert, and `findCheckpointHints` reverts after one request that it cannot find.
 2. **Keys read on-chain by the oracle.** The oracle reads the used validator keys from the staking module contracts at the reference block instead of from Keys API. The keys and the node operators then come from the same block, and the oracle no longer depends on Keys API.
 3. **Deposit pause replay.** After the DAO unpauses deposits, anyone can submit the guardian's earlier pause signature again and pause deposits for up to the validity period of the signature. An unpause now revokes all earlier pause signatures.
-4. **Oracle cleanup after Gloas.** [LIP-43](./lip-43.md) keeps a pre-Gloas path in the oracle next to the Gloas one. Once no report can read a pre-Gloas slot, an oracle release removes the pre-Gloas path and fails on a pre-Gloas slot instead of computing the report the old way.
+4. **Activation limit in the sanity checker.** Deposits to withdrawable validators are credited without the activation churn, so an honest report can exceed the activation limit of `OracleReportSanityChecker`, and an operator can cause this on purpose. The activation limit is removed.
 
 ## Abstract
 
 We propose to:
 
-- upgrade `WithdrawalQueueERC721` to a new implementation in which `calculateFinalizationBatches` builds one batch per report period and charges the budget with the exact `prefinalize` price ([core#2048](https://github.com/lidofinance/core/pull/2048));
-- switch every module of `lido-oracle` from Keys API to on-chain reads of the used keys at the reference block ([lido-oracle#1126](https://github.com/lidofinance/lido-oracle/pull/1126)), and make the oracle fail on a used key whose node operator does not exist at the reference block;
-- make `DepositSecurityModule.unpauseDeposits` revoke the pause intents for earlier blocks ([core#2052](https://github.com/lidofinance/core/pull/2052)). The fix is part of the new `DepositSecurityModule` that [LIP-44](./lip-44.md) deploys;
-- once the release condition holds (see [Oracle cleanup after Gloas](#oracle-cleanup-after-gloas)), release a version of `lido-oracle` without the pre-Gloas path of [LIP-43](./lip-43.md).
-
-The change requires a DAO vote, which upgrades `WithdrawalQueueERC721`. The on-chain key reads and the oracle cleanup after Gloas are off-chain releases.
+- upgrade `WithdrawalQueueERC721` to a new implementation in which `calculateFinalizationBatches` builds one batch per report period and charges the budget with the exact `prefinalize` price;
+- switch every module of `lido-oracle` from Keys API to on-chain reads of the used keys at the reference block;
+- make `DepositSecurityModule.unpauseDeposits` revoke the pause intents for earlier blocks. The fix is part of the new `DepositSecurityModule` that [LIP-44](./lip-44.md) deploys;
+- remove the activation limit `appearedEthAmountPerDayLimit` from `OracleReportSanityChecker`. The change is part of the replacement checker that [LIP-39](./lip-39.md) deploys;
 
 ## Motivation
 
@@ -47,7 +45,7 @@ The change requires a DAO vote, which upgrades `WithdrawalQueueERC721`. The on-c
 
 The oracle gets the used keys of all staking modules from Keys API and accepts any snapshot at or after the reference block. It reads the node operators from the contracts at the reference block. The two sources can disagree.
 
-This was reported through the Lido bug bounty program. An attacker pre-deposits 1 ETH to its own key with the Lido withdrawal credentials. Right after the reference block, the attacker creates a new operator in a permissionless module with this key, and Lido deposits to it. The Keys API snapshot is newer than the reference block, so the key is used and the validator counts towards `clValidatorsBalanceGwei`. The operator does not exist at the reference block, so `get_lido_validators_by_node_operators` drops the validator with a warning and its balance is missing from `validatorBalancesGweiByStakingModule`. The report fails `InconsistentValidatorsBalanceByModule`, and the committee has to agree on corrected data before the deadline, or the frame is missed.
+An attacker pre-deposits 1 ETH to its own key with the Lido withdrawal credentials. Right after the reference block, the attacker creates a new operator in a permissionless module with this key, and Lido deposits to it. The Keys API snapshot is newer than the reference block, so the key is used and the validator counts towards `clValidatorsBalanceGwei`. The operator does not exist at the reference block, so `get_lido_validators_by_node_operators` drops the validator with a warning and its balance is missing from `validatorBalancesGweiByStakingModule`. The report fails `InconsistentValidatorsBalanceByModule`, and the committee has to agree on corrected data before the deadline, or the frame is missed.
 
 The root cause is that the oracle mixes data from two blocks. Keys API is also an off-chain service that every oracle operator has to run and keep in sync with the execution client, and its availability is one more condition for a report.
 
@@ -57,11 +55,42 @@ A guardian pauses deposits with `pauseDeposits(blockNumber, sig)`, where `sig` s
 
 The pause signature becomes public when it is relayed. After the incident is resolved and the DAO unpauses deposits, anyone can submit the same signature again while it is still valid and pause deposits again. With the current validity period of 6,646 blocks (about 22 hours), a third party can keep the deposits paused for most of a day after each unpause, unless the DAO first shortens the validity period.
 
+### Activations without churn
+
+`OracleReportSanityChecker` limits how much ETH can move from the pending balance of Lido to the balance of its validators during a report period:
+
+```
+activatedBalance = preCLPendingBalance + deposits - postCLPendingBalance
+
+activatedBalance <= appearedEthAmountPerDayLimit * timeElapsed / 1 day
+                  + MAX_VALIDATOR_EFFECTIVE_BALANCE
+```
+
+The pending balance is the sum of Lido deposits that wait in the pending deposit queue of the consensus layer. The limit assumes that every deposit goes through the activation churn of 256 ETH per epoch, that is 57,600 ETH per day. With the burst margin of 2,048 ETH, a one-day frame allows 59,648 ETH.
+
+This assumption does not hold. `process_pending_deposits` (Electra) handles a deposit by the state of its validator:
+
+| Validator | Deposit |
+|---|---|
+| Not exiting | Credited and charged to the churn. Processing stops when the churn of the epoch is used up |
+| Exiting, not withdrawable yet | Postponed to the end of the queue |
+| Withdrawable | Credited at once, not charged to the churn |
+
+Deposits to withdrawable validators are limited only by `MAX_PENDING_DEPOSITS_PER_EPOCH` (16 deposits per epoch), not by amount. The pending balance of Lido can then decrease by more than the churn allows, and an honest report exceeds the limit.
+
+The attack:
+
+1. The top-up bot tops up the validators of an operator of a permissionless module as usual, and the top-ups enter the queue.
+2. The operator exits these validators.
+3. When the top-ups reach the head of the queue, the validators are withdrawable, and the top-ups are credited without the churn.
+
+A one-day report fails with `IncorrectTotalActivatedBalance` once the ETH activated through the churn and without it exceeds 59,648 ETH. Top-ups alone can do this. If the operator also stakes to Lido so that Lido deposits use the churn, 2,048 ETH of top-ups is enough. The rebase, withdrawal finalization and stVault reports wait until the limit, which grows with time, covers the amount. No funds are lost, but the attack can be repeated.
+
 ## Specification
 
 ### Withdrawal Queue
 
-We propose a new implementation of `WithdrawalQueueERC721` with the changes of [core#2048](https://github.com/lidofinance/core/pull/2048). The external interface does not change.
+We propose a new implementation of `WithdrawalQueueERC721` with the changes below. The external interface does not change.
 
 #### Batches follow report periods
 
@@ -116,40 +145,13 @@ The oracle keeps using `calculateFinalizationBatches` as today and needs no chan
 
 ### Keys read on-chain
 
-#### Overview
+Every module of `lido-oracle` (accounting, ejector and the performance oracles of the staking modules) reads the used validator keys from the staking module contracts at the reference block. A key is used if its index is below the number of deposited keys of its node operator. Modules never decrease this number and never change the keys below it. Node operators, keys and the rest of the contract state of a report then come from the same block.
 
-Every module of `lido-oracle` (accounting, ejector and the performance oracles of the staking modules) reads the used validator keys from the staking module contracts through the execution client, at the block hash of the reference block. Node operators, keys and the other contract state of a report then come from the same block. Keys API is no longer used by the oracle. Other services that use Keys API, such as the depositor bot and the council daemon, are out of scope.
+The oracle no longer uses Keys API and has no fallback to it.
 
-#### Reads
+**Unknown node operators.** The oracle fails instead of logging a warning when a used key belongs to a node operator that does not exist at the reference block. With keys read at the reference block this cannot happen, so the failure marks inconsistent data and stops the oracle from building a report that the contract rejects.
 
-At the reference block hash, for each staking module returned by `StakingRouter`:
-
-1. `getNodeOperatorsCount()`, then `getNodeOperatorSummary(id)` for each operator, which gives `totalDepositedValidators`.
-2. The keys with indices `[0, totalDepositedValidators)` of each operator: `getSigningKeys(id, start, count)` on `NodeOperatorsRegistry` modules (Curated v1, SDVT), `getSigningKeysWithSignatures(id, start, count)` on CSM-like modules (CSM, CSM `0x02`, Curated v2). The module type is detected with `getType()`.
-
-A key is used if its index is below `totalDepositedValidators`. Modules never decrease this counter and never change keys in this range.
-
-The reads are split by gas and by return data size, packed into Multicall3 `aggregate3` calls and sent in parallel. A call that the node rejects is retried in two halves. All of the about 0.5M mainnet keys take about 10 seconds on Geth and Reth. The oracle already reads contracts at the reference block, and, in the safe border search of the accounting oracle, at the last slots of past frames. The requirements for the execution node therefore do not change, but each step of this search now also reads all used keys at an older block.
-
-#### Configuration
-
-| Variable | Description | Default |
-|---|---|---|
-| `ONCHAIN_KEYS_WORKERS` | parallel reads | `16` |
-| `ONCHAIN_KEYS_USE_MULTICALL` | pack reads into Multicall3 calls | `true` |
-| `MULTICALL3_ADDRESS` | Multicall3 address | `0xcA11bde05977b3631167028862bE2a173976CA11` |
-| `ONCHAIN_KEYS_CALL_GAS_LIMIT` | gas limit of one call | `25000000` |
-| `ONCHAIN_KEYS_CALL_RETURN_BYTES_LIMIT` | return data limit of one call, in bytes | `100000` |
-
-The oracle has no Keys API source and no fallback to it. `KEYS_API_URI` is no longer used. If the execution client cannot serve the reads, the oracle retries and does not submit a report, as with any other contract read.
-
-#### Unknown node operators
-
-`get_lido_validators_by_node_operators` raises an exception instead of logging a warning when a used key belongs to a node operator that does not exist at the reference block. With keys read at the reference block this cannot happen, so the exception marks inconsistent data and stops the oracle from building a report that the contract rejects.
-
-#### Pre-deposited keys
-
-[lido-oracle#978](https://github.com/lidofinance/lido-oracle/pull/978) allows the consensus layer to be ahead of the reference block: a third party can deposit to a vetted key before Lido does. With keys read at the reference block, such a key is not used yet, so its validator is not a Lido validator in this report: it is counted neither in `clValidatorsBalanceGwei` nor in any module. It becomes a Lido validator in the first report whose reference block includes Lido's deposit. `_validate_total_validators_count` still holds, because the deposited validators count is read at the same block.
+**Pre-deposited keys.** A third party can deposit to a vetted key before Lido does, so the key can be on the consensus layer before it is used at the reference block. Such a validator is not a Lido validator in this report and is counted neither in the total nor in any module. It becomes a Lido validator in the first report whose reference block includes the Lido deposit.
 
 ### DepositSecurityModule
 
@@ -171,30 +173,37 @@ A pause intent for the block of the unpause or later is accepted. The guardians 
 
 #### Deployment
 
-The DSM is not upgradable. The fix is part of the new `DepositSecurityModule` that [LIP-44](./lip-44.md) deploys ([core#2052](https://github.com/lidofinance/core/pull/2052) targets the LIP-44 branch), and this LIP does not deploy a DSM of its own. The last unpause block is `0` after the deployment, so the DSM accepts the same pause intents as before until the first unpause.
+The fix is part of the new `DepositSecurityModule` that [LIP-44](./lip-44.md) deploys, and this LIP does not deploy a DSM of its own. The last unpause block is `0` after the deployment, so the DSM accepts the same pause intents as before until the first unpause.
 
-### Oracle cleanup after Gloas
+### OracleReportSanityChecker
 
-[LIP-43](./lip-43.md) keeps the pre-Gloas path in the oracle, so that a report with a pre-Gloas reference slot can still be built after the activation. An oracle release removes this path once the release condition holds.
+#### Activation limit removed
 
-**Release condition.** Both of the following hold:
+`_checkCLPendingBalanceAndCalculateMaxPossibleActivatedBalance` no longer compares `activatedBalance` with a limit. It still:
 
-- every oracle module (accounting, ejector and the performance oracles of the staking modules) has submitted its first report with a reference slot at or after the Gloas activation slot;
-- the last finalized withdrawal request was created at or after the Gloas activation slot.
+- reverts with `IncorrectTotalPendingBalance` if `postCLPendingBalance > preCLPendingBalance + deposits + externalPendingBalanceCapEth`;
+- computes `activatedBalance = max(preCLPendingBalance + deposits - postCLPendingBalance, 0)`;
+- returns `maxPossibleActivatedBalance = activatedBalance + APR safety cap`, which bounds the validators balance increase (`IncorrectTotalCLBalanceIncrease`) and, with the consolidation allowance, the positive module deltas (`IncorrectTotalModuleValidatorsBalanceIncrease`).
 
-After that, each later frame starts after the activation. The safe border search of the accounting oracle reads the states of past frames back to the last finalized withdrawal request, so it also reads only post-Gloas slots. No report then needs a pre-Gloas slot.
+Removed:
 
-**Removed.** Everything that the oracle needs to build a report for a pre-Gloas slot: the pre-Gloas paths of LIP-43, the selection between the two paths, and the fork detection that the selection relies on.
+- the `IncorrectTotalActivatedBalance` error;
+- the `appearedEthAmountPerDayLimit` field of `LimitsList` and of the packed limits;
+- `setAppearedEthAmountPerDayLimit` and `APPEARED_ETH_AMOUNT_PER_DAY_LIMIT_MANAGER_ROLE`.
 
-**A pre-Gloas slot.** If the oracle has to read a pre-Gloas slot, it fails with an error and does not build the report.
+[LIP-39](./lip-39.md) already changes `LimitsList` and the selector of `setOracleReportLimits`, so removing the field adds no new incompatibility.
+
+#### Deployment
+
+The change is part of the replacement checker that [LIP-39](./lip-39.md) deploys, and this LIP does not deploy a checker of its own.
 
 ### Upgradability
 
 - `WithdrawalQueueERC721` is behind `OssifiableProxy`. The DAO vote upgrades its implementation.
 - The oracle reads keys on-chain with no change to the report, so the consensus version of `AccountingOracle` does not change.
 - `DepositSecurityModule` is not upgradable. The fix ships in the DSM that LIP-44 deploys, see [DepositSecurityModule](#depositsecuritymodule).
+- `OracleReportSanityChecker` is not upgradable. The change ships in the checker that LIP-39 deploys, see [OracleReportSanityChecker](#oraclereportsanitychecker).
 - The vote does not change the storage layout of `WithdrawalQueueERC721`.
-- The oracle cleanup after Gloas is an off-chain release. Reports after the release condition are the same as before, so the consensus versions do not change.
 
 ## Rationale
 
@@ -206,7 +215,7 @@ After that, each later frame starts after the activation. The safe border search
 
 **Why an unpause revokes intents by block.** Storing one block number invalidates every earlier intent at once and needs no change to the signed message or to the council daemon. The alternative, to mark each accepted signature as used, does not stop an intent that was signed but not relayed before the unpause, and it lets a guardian's other valid intents pause deposits again.
 
-**Why remove the pre-Gloas path instead of keeping it.** After the release condition holds, the pre-Gloas path has no input on mainnet, but it still runs when the node reports a wrong fork epoch, and then it builds a report from the wrong block and with the wrong churn. Failing on a pre-Gloas slot turns this into a missed report that the operator can see, and the whole fork detection that it depends on goes away. The cleanup waits for the release condition so that no report is left that only the old release can build.
+**Why remove the activation limit instead of changing it.** The contract cannot verify the activated amount. It does not see which deposits went through the churn and which went to withdrawable validators, and deposits to withdrawable validators are limited by count, not by amount. So any limit below the whole pending balance can reject an honest report, and the whole pending balance is already the bound by construction. Removing the limit costs little security: the activated amount only splits the CL balance between the pending balance and the validators and does not change the rebase. What is lost is a tighter bound on the validators and module balance growth, see [Security Considerations](#activation-limit).
 
 ## Security Considerations
 
@@ -222,20 +231,33 @@ The oracle trusts the execution client for the keys, as it already does for all 
 
 The fix only adds a revert to `pauseDeposits`. A guardian can always pause with an intent for the current block, so the fix does not delay an emergency pause. An intent signed before an unpause but not yet relayed is rejected after the unpause. This is the intended effect: the DAO decided to resume deposits after that block, and a guardian who still sees the problem signs a new intent.
 
+### Activation limit
+
+**The rebase does not depend on the removed limit.** `activatedBalance` only says how the CL balance of Lido is split between the pending balance and the validators. Moving ETH from one to the other does not change `postCLValidatorsBalance + postCLPendingBalance`, so it does not change the rebase. The rebase stays bounded by the aggregate check of [LIP-39](./lip-39.md).
+
+**`activatedBalance` stays bounded by construction.** `postCLPendingBalance` is not negative, so `activatedBalance <= preCLPendingBalance + deposits`. The oracle cannot report as activated more ETH than Lido has funded into the pending queue. The upper bound of the pending balance (`IncorrectTotalPendingBalance`, with `externalPendingBalanceCapEth`) does not change.
+
+**The bounds that use `activatedBalance` become wider.** `maxPossibleActivatedBalance` bounds the increase of the validators balance and, with the consolidation allowance, the positive module deltas (the `grossPositiveModuleDeltas` invariant of LIP-39). Before, its activated part was at most about 59,648 ETH per day. Now it is at most the funded pending balance, which depends on the deposit volume and the length of the queue. A compromised oracle quorum can therefore report up to the whole funded pending balance as activated and attribute it to any modules. The CL total does not change, so stETH holders are not affected, but the balances of the modules are wrong until a correct report. A correct report then shows the hidden deposits in the pending balance again, and it fails `IncorrectTotalPendingBalance` until these deposits are activated on the consensus layer, so the misreport becomes visible.
+
+**Oracle bugs that the limit caught.** The limit also detected a bug in the pending balance computation:
+
+- *The oracle loses pending deposits.* The CL total decreases by the lost amount, and the decrease limits of LIP-39 handle it as a negative rebase. Before, the activation limit caught this only above about 59,648 ETH per day.
+- *The oracle counts pending deposits as validators balance.* The CL total does not change, and no check catches it now. Before, it was caught only above the same amount. The effect is the same as the misattribution above.
+
+**The attack no longer works.** The checks that remain accept a report with deposits credited without the churn. ETH credited to withdrawable validators is part of `activatedBalance`, so the validators balance increase and the module deltas stay within `maxPossibleActivatedBalance`. The sweep then moves this ETH to the withdrawal vault, as for any withdrawable validator.
+
 ## Known Issues
 
 - `MAX_BATCHES_LENGTH` limits a report to 36 report periods of withdrawal requests. After a bunker mode longer than 36 reports, the backlog takes more than one report to finalize.
 - Claims price each request at its own share rate and round down, so up to about 1 wei per finalized request stays in `lockedEtherAmount`, as before the upgrade.
-- Until the upgrade, the oracle uses the current `calculateFinalizationBatches`, so [core#2039](https://github.com/lidofinance/core/issues/2039) and [core#2040](https://github.com/lidofinance/core/issues/2040) stay open.
 
 ## Links
 
-- [core#2048](https://github.com/lidofinance/core/pull/2048): WithdrawalQueue: batch by report period and charge the exact finalization price
-- [core#2039](https://github.com/lidofinance/core/issues/2039), [core#2040](https://github.com/lidofinance/core/issues/2040), [core#850](https://github.com/lidofinance/core/issues/850), [core#803](https://github.com/lidofinance/core/issues/803), [core#1632](https://github.com/lidofinance/core/issues/1632)
-- [core#2052](https://github.com/lidofinance/core/pull/2052): DepositSecurityModule: revoke pause intents on unpause, fixes [core#1947](https://github.com/lidofinance/core/issues/1947)
-- [lido-oracle#1126](https://github.com/lidofinance/lido-oracle/pull/1126): read used keys onchain without Keys API
-- [LIP-43](./lip-43.md): Glamsterdam hardfork support, which keeps the pre-Gloas path that the oracle cleanup removes
+- [core#2039](https://github.com/lidofinance/core/issues/2039), [core#2040](https://github.com/lidofinance/core/issues/2040), [core#850](https://github.com/lidofinance/core/issues/850), [core#803](https://github.com/lidofinance/core/issues/803), [core#1632](https://github.com/lidofinance/core/issues/1632): Withdrawal Queue issues
+- [core#1947](https://github.com/lidofinance/core/issues/1947): deposit pause replay after an unpause
 - [LIP-44](./lip-44.md)
+- [LIP-39](./lip-39.md): Lean Oracle Rebase Sanity Check, which deploys the replacement `OracleReportSanityChecker`
+- [LIP-35](./lip-35.md): balance-based accounting, which introduces the pending balance and the activation limit
 
 ## Copyright
 
