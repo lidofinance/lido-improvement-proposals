@@ -251,9 +251,9 @@ Partial withdrawals introduced in [LIP-38](./lip-38.md) make the current ever-in
 The solution is a balance checkpoint system. `keyConfirmedBalance` is deprecated, and a new `lastBalanceCheckpointSlot` variable is introduced. `keyAllocatedBalance` is now updated according to the following rules:
 
 - Top-up allocations increase `keyAllocatedBalance` immediately without recording `lastBalanceCheckpointSlot`, since it takes time for the deposit to be applied on CL.
-- A balance proof from CL can only increase `keyAllocatedBalance`, and it updates `lastBalanceCheckpointSlot`. Proofs with `BeaconState.balances[validatorIndex]` below the current `keyAllocatedBalance` are ignored and do not affect the checkpoint.
-- A partial withdrawal proof sets `keyAllocatedBalance` to `BeaconState.balances[validatorIndex]` at the proof slot, possibly lowering it, and updates `lastBalanceCheckpointSlot`.
-- Proofs for validators marked as withdrawn are rejected.
+- A balance proof from CL can only increase `keyAllocatedBalance`, and it updates `lastBalanceCheckpointSlot`. Proofs with a balance that is not above the tracked one are rejected and do not affect the checkpoint.
+- A partial withdrawal proof sets `keyAllocatedBalance` to the part of `BeaconState.balances[validatorIndex]` at the proof slot above 32 ETH, capped at 2016 ETH, possibly lowering it, and updates `lastBalanceCheckpointSlot`.
+- Proofs for validators marked as withdrawn or slashed are rejected.
 
 Balance increases due to incoming consolidations are reported with ordinary balance proofs.
 
@@ -283,8 +283,9 @@ This method is similar to the LIP-33 version. The only difference is that it now
 
 Reports partial withdrawals from CL. A withdrawal is considered partial if:
 
-- the validator's withdrawal epoch is ahead of the current epoch;
-- `BeaconState.balances[validatorIndex]` at the proof slot is below `MAX_EFFECTIVE_BALANCE`.
+- the validator's `withdrawable_epoch` is ahead of the epoch of the proof slot;
+- `BeaconState.balances[validatorIndex]` at the proof slot is below `MAX_EFFECTIVE_BALANCE`;
+- the validator is not slashed.
 
 Once a partial withdrawal is reported, `keyAllocatedBalance` is updated to the new balance, and `lastBalanceCheckpointSlot` is set to the proof slot.
 
