@@ -152,7 +152,11 @@ available(T) = elBalance                // EL rewards vault + WithdrawalVault + 
 Phase 1 adds requests until  requested + available(T) ≥ unfinalizedStETH
 ```
 
-`depositLock(T)` is the ETH that the [deposit reserve](./lip-35.md#deposit-reserve) can take for deposits before `T`: `min(depositsReserveTarget, MAX_STETH_WITHDRAWAL_AMOUNT)` per each full Accounting Oracle frame until `T`. Withdrawn ETH reaches the buffer only after withdrawal requests are fulfilled, so at most one maximum-size withdrawal request per frame can be redirected to deposits instead.
+`depositLock(T)` is the ETH that new deposits are expected to take from the [deposit reserve](./lip-35.md#deposit-reserve) before `T`:
+
+```
+depositLock(T) = fullFrames(T) × min(depositsReserveTarget, MAX_STETH_WITHDRAWAL_AMOUNT) / 2
+```
 
 `requested` counts each request at the ETH it brings in: `amount` for a PWR, and the validator's current **balance** for an FWR. If a validator has an FWR — in this report or in flight — its PWRs count **0**: the PWRs and the FWR together cannot bring in more than the validator's balance, and the FWR already counts all of it.
 
