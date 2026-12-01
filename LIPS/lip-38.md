@@ -250,7 +250,7 @@ Rebalancing works **per CMv2 node operator id**, but measures stake and weight t
 | `ACTIVE_REBALANCING_MODULE_EXCESS_BP`    | uint (bp)     | Module-level trigger: the sum of over-target stake across all operators as a share of total module stake.                                                 |
 | `ACTIVE_REBALANCING_GRACE_PERIOD_EPOCHS` | uint (epochs) | Epochs since the operator's first validator `activation_epoch` before it counts toward `moduleStake`/`moduleTotalWeight` and participates in rebalancing. |
 
-All five keys are editable by the CM Committee ([CMC](lip-33.md#cmc)) via EasyTrack, without a full DAO vote per change (see [EasyTrack factories](#easytrack-factories)).
+All five keys are editable by the CM Committee ([CMC](lip-33.md#cmc)) directly through a dedicated proxy contract (see [Active rebalancing config proxy](#active-rebalancing-config-proxy)).
 
 **Trigger.** Phase 3 requires `ACTIVE_REBALANCING_ENABLED` to be set, and runs when **one or more** of the following conditions holds:
 
@@ -609,13 +609,15 @@ This release **adds the following keys** to the contract: the iterator parameter
 
 The EasyTrack factories that submit exit request hashes to VEBO on behalf of Curated and sDVT Node Operators are **removed** in this release, and their `SUBMIT_REPORT_HASH_ROLE` is revoked. They depend on the hash-delivery flow, which the WO no longer has (see [Rationale](#removing-exit-requests-hash-delivery-via-easytrack)).
 
-A new EasyTrack factory is **added**: it lets the CM Committee ([CMC](lip-33.md#cmc)) update the five `ACTIVE_REBALANCING_*` keys on `OracleDaemonConfig` (see [`OracleDaemonConfig`](#oracledaemonconfig)) without a full DAO vote per change.
+#### Active rebalancing config proxy
 
-- **Trusted caller** — the CMC multisig.
-- **Allowed keys** — the factory MUST reject any key other than the five `ACTIVE_REBALANCING_*` keys. `OracleDaemonConfig` gates all keys behind a single `CONFIG_MANAGER_ROLE`, so the factory's key allowlist is the only thing that stops the CMC from changing other Oracle parameters.
-- **Role** — the EasyTrack `EVMScriptExecutor` is granted `CONFIG_MANAGER_ROLE` on `OracleDaemonConfig`.
-- **Initial values** — the keys are set by the DAO vote that enacts this LIP. The factory only updates existing keys.
-- **Value validation** — the factory MUST validate every value set by the CMC against the rules below and reject the motion otherwise. Changing the bounds themselves requires a DAO vote.
+A new contract is **added** that lets the CM Committee ([CMC](lip-33.md#cmc)) update the five `ACTIVE_REBALANCING_*` keys on `OracleDaemonConfig` (see [`OracleDaemonConfig`](#oracledaemonconfig)) directly. Updates take effect immediately: there is no motion or objection period, so the CMC can react at any time, e.g. switch Phase 3 off during an incident.
+
+- **Caller** — only the CMC multisig can call the proxy; any other caller MUST be rejected.
+- **Allowed keys** — the proxy MUST reject any key other than the five `ACTIVE_REBALANCING_*` keys. `OracleDaemonConfig` gates all keys behind a single `CONFIG_MANAGER_ROLE`, so the proxy's key allowlist is the only thing that stops the CMC from changing other Oracle parameters.
+- **Role** — the proxy is granted `CONFIG_MANAGER_ROLE` on `OracleDaemonConfig`. The CMC multisig itself MUST NOT hold the role.
+- **Initial values** — the keys are set by the DAO vote that enacts this LIP. The proxy only updates existing keys.
+- **Value validation** — the proxy MUST validate every value set by the CMC against the rules below and revert otherwise. Changing the bounds or the CMC address requires a DAO vote.
 
 | Key                                      | Type          | Allowed values    | Notes                                                                                                    |
 |------------------------------------------|---------------|-------------------|----------------------------------------------------------------------------------------------------------|
