@@ -18,7 +18,7 @@ This proposal also introduces **Active Rebalancing**: a controlled, rate-limited
 
 We propose to rework the Validators Exit Bus Oracle (VEBO), on-chain and off-chain, so that it stops requesting exits through pre-signed exit messages and instead issues EIP-7002 withdrawal requests: partial withdrawal requests (PWRs) and full withdrawal requests (FWRs). To reflect its new role, the contract is renamed to the **Withdrawals Oracle (WO)**.
 
-**On-chain**, we add a new **`TriggerableWithdrawalsBus` contract** that stores a **FIFO queue** of withdrawal request intents (partial and full), appended by the WO on each Oracle report. Anyone can call a public function on the queue to process requests in order and send them through the `TriggerableWithdrawalsGateway` (TWG) to the EIP-7002 predeploy. The proposal also removes two mechanisms of the Triggerable Withdrawals framework ([LIP-30](lip-30.md)) that the new flow makes redundant: exit delay verification with late-exit penalties, and exit requests hash delivery via EasyTrack.
+**On-chain**, we add a new **`TriggerableWithdrawalsBus` contract** that stores a **FIFO queue** of withdrawal request intents (partial and full), appended by the WO on each Oracle report. Anyone can call a public function on the queue to process requests in order and send them through the `TriggerableWithdrawalsGateway` (TWG) to the EIP-7002 predeploy. The proposal also removes two mechanisms of the Triggerable Withdrawals framework ([LIP-30](./lip-30.md)) that the new flow makes redundant: exit delay verification with late-exit penalties, and exit requests hash delivery via EasyTrack.
 
 **Off-chain**, we rework the exit-ordering logic so it selects both which validators to exit and the withdrawal amount per validator. This adds support for **partial withdrawal requests** — preferring PWRs against `0x02` validators and falling back to FWRs where PWRs are not applicable — and for **Active Rebalancing**: additional, rate-limited exits against CMv2 operators whose `currentStake` exceeds their `targetStake`, moving the module toward its target distribution.
 
@@ -26,11 +26,11 @@ We propose to rework the Validators Exit Bus Oracle (VEBO), on-chain and off-cha
 
 ### Limitations of the current VEBO
 
-The current VEBO depends on Node Operators uploading pre-signed validator exit messages and on Ejector software to broadcast them. This mechanism has worked reliably since it went live with Lido V2, but the design has structural limits:
+The current VEBO depends on Node Operators uploading pre-signed validator exit messages and on the Validator Ejector software to broadcast them. This mechanism has worked reliably since it went live with Lido V2, but the design has structural limits:
 
 - **Full exits only.** The flow exclusively supports full validator exits.
-- **Limited upload capacity.** Only a limited number of pre-signed exit messages can be uploaded for each Node Operator. This limits the harm if an operator's signing system is compromised, but also limits how many and which validators the Ejector can exit.
-- **Operational overhead.** Every Node Operator must run and secure dedicated Ejector software, and the protocol must verify that they do.
+- **Limited upload capacity.** Only a limited number of pre-signed exit messages can be uploaded for each Node Operator. This limits the harm if an operator's signing system is compromised, but also limits how many and which validators the Validator Ejector can exit.
+- **Operational overhead.** Every Node Operator must run and secure dedicated Validator Ejector software, and the protocol must verify that they do.
 - **Limited exit selection.** Because VEBO can request only specific pre-signed keys, it is hard to optimize the exit order, reduce sweep delay, or target an exact amount of stake.
 
 ### Why withdrawal-based exits
@@ -39,12 +39,12 @@ EIP-7002 lets the protocol trigger withdrawals from the execution layer using va
 
 - Allows **precise stake exit** from `0x02` validators in CMv2 using partial withdrawals, leaving the validator active.
 - **Eliminates unproductive stake time** — ETH keeps earning rewards right up until a withdrawal is processed, with no idle time behind a queued full exit waiting for the sweep to reach the exited validator.
-- **Removes the need** for operators to maintain pre-signed exit messages and run dedicated Ejector software.
+- **Removes the need** for operators to maintain pre-signed exit messages and run dedicated Validator Ejector software.
 - Enables simple **full exits** via EIP-7002, without unpacking exit data from a VEBO report.
 
 ### Why active rebalancing
 
-Today, stake redistribution across Node Operators and modules happens mostly through organic inflows (new deposits) and outflows (withdrawal demand). The two existing levers beyond this flow serve other purposes: the **boosted exit mode** of the operator target limit ([LIP-25](lip-25.md)) is a measure for offboarding an operator, and the **deposit reserve** ([LIP-35](lip-35.md)) is a static mechanism for guaranteeing a stable flow of deposits to a dedicated module, as with the CMv2 onboarding. Neither can pull an over-target CMv2 operator back toward its target stake on a controlled schedule. For CMv2 we need a mechanism that can deliberately move the module toward its target distribution while staying compatible with the regular withdrawal and deposit flow. The WO flow makes such a mechanism natural to express: rebalancing is simply additional, rate-limited exit demand against over-target operators.
+Today, stake redistribution across Node Operators and modules happens mostly through organic inflows (new deposits) and outflows (withdrawal demand). The two existing levers beyond this flow serve other purposes: the **boosted exit mode** of the operator target limit ([LIP-25](./lip-25.md)) is a measure for offboarding an operator, and the **deposit reserve** ([LIP-35](./lip-35.md)) is a static mechanism for guaranteeing a stable flow of deposits to a dedicated module, as with the CMv2 onboarding. Neither can pull an over-target CMv2 operator back toward its target stake on a controlled schedule. For CMv2 we need a mechanism that can deliberately move the module toward its target distribution while staying compatible with the regular withdrawal and deposit flow. The WO flow makes such a mechanism natural to express: rebalancing is simply additional, rate-limited exit demand against over-target operators.
 
 ## Specification
 
@@ -54,7 +54,7 @@ Today, stake redistribution across Node Operators and modules happens mostly thr
 
 The diagram above shows the two paths by which withdrawal requests reach the EIP-7002 system contract. Both converge on the `TriggerableWithdrawalsGateway` (TWG) — the single entry point for every partial (PWR) or full (FWR) withdrawal request — and each caller (consumer) draws from its own pair of rate limits: a PWR limit in ETH and an FWR limit in validators; a batch that does not fit into the caller's remaining limits reverts as a whole. The TWG forwards each request with the exact EIP-7002 fee to the `WithdrawalVault`, which encodes it and submits it to the EIP-7002 system contract and refunds any unused fee to the caller-specified refund recipient.
 
-With the transition to EIP-7002 usage for stake withdrawals, two mechanisms introduced by the [Triggerable Withdrawals](./lip-30.md) framework become redundant and are removed in this LIP: **exit delay verification with late-exit penalties** and **exit requests hash delivery via EasyTrack**. The Ejector can be used only for WO-requested FWRs (see [Deprecating the Ejector](#deprecating-the-ejector)).
+With the transition to EIP-7002 usage for stake withdrawals, two mechanisms introduced by the [Triggerable Withdrawals](./lip-30.md) framework become redundant and are removed in this LIP: **exit delay verification with late-exit penalties** and **exit requests hash delivery via EasyTrack**. The off-chain Validator Ejector can be used only for WO-requested FWRs (see [Deprecating the Validator Ejector](#deprecating-the-validator-ejector)).
 
 #### Oracle withdrawals flow
 
@@ -78,7 +78,7 @@ With the transition to EIP-7002 usage for stake withdrawals, two mechanisms intr
 Withdrawal request intents (both PWRs and FWRs) are stored in a single FIFO queue and processed in submission order, each becoming an actual EIP-7002 withdrawal request only once executed. We chose this model because:
 
 - **Simplicity.** One queue is simple to process on-chain and does not need separate concurrency controls.
-- **Safety with public execution.** The strict execution order of withdrawal intents within the queue limits interference by public callers and removes the possibility of [FWR-replay DDoS](https://github.com/lidofinance/lido-improvement-proposals/blob/develop/LIPS/lip-30.md#62-spam-attack-on-tw-limits-trying-to-censorship-usefull-twr).
+- **Safety with public execution.** The strict execution order of withdrawal intents within the queue limits interference by public callers and removes the possibility of [FWR-replay DDoS](./lip-30.md#62-spam-attack-on-tw-limits-trying-to-censorship-usefull-twr).
 
 The trade-offs are:
 
@@ -86,19 +86,19 @@ The trade-offs are:
 - **No choice at execution time.** Because the order is fixed, the executor cannot optimize it later, for example to reduce FWR sweep delay. This is acceptable because CMv2 should mostly use PWRs. CSM instances (`0x01` and `0x02`) do not support PWRs because of their FIFO stake-distribution mechanism and the need for a key to remain fully bonded.
 - **PWR/FWR concurrency.** PWRs and FWRs share the same EIP-7002 throughput. The WO manages this through ordering and batching. They can also conflict for one validator: a pending PWR blocks a later FWR, and the later request is rejected by the CL and must be sent again (see [Shared iterator mechanics](#shared-iterator-mechanics) and [Security Considerations](#security-considerations)).
 
-#### Deprecating the Ejector
+#### Deprecating the Validator Ejector
 
-The Ejector cannot process PWRs, and the new system expects a few FWRs. Historical mainnet data shows that EIP-7002 fee spikes are short and end before the WO can react. With fewer validators and no planned reduction in EIP-7002 throughput, request fees should remain reasonable. The Ejector can therefore be used for **FWRs only**: it may pick up FWR intents from `WithdrawalRequested` events (`amountGwei == 0`) and broadcast the operator's pre-signed exit message. PWRs are always executed through the `TriggerableWithdrawalsBus`.
+The Validator Ejector cannot process PWRs, and the new system expects few FWRs. Historical mainnet data shows that EIP-7002 fee spikes are short and end before the WO can react. With fewer validators and no planned reduction in EIP-7002 throughput, request fees should remain reasonable. The Validator Ejector can therefore be used for **FWRs only**: it may pick up FWR intents from `WithdrawalRequested` events (`amountGwei == 0`) and broadcast the operator's pre-signed exit message. PWRs are always executed through the `TriggerableWithdrawalsBus`.
 
 #### Removing exit delay verification and late-exit penalties
 
-Late-exit penalties exist because the exit is performed by the Node Operator, whose Ejector broadcasts a pre-signed exit message, and the protocol cannot know whether that happened without a CL state proof. With the proposed changes the protocol submits the withdrawal request through EIP-7002 and the consensus layer executes it with no action from the operator. Nothing can fail or be ignored on the operator side, so there is nothing to prove and no reason for a penalty.
+Late-exit penalties exist because the exit is performed by the Node Operator, whose Validator Ejector broadcasts a pre-signed exit message, and the protocol cannot know whether that happened without a CL state proof. With the proposed changes the protocol submits the withdrawal request through EIP-7002 and the consensus layer executes it with no action from the operator. Nothing can fail or be ignored on the operator side, so there is nothing to prove and no reason for a penalty.
 
 #### Removing exit requests hash delivery via EasyTrack
 
-The [`SubmitExitRequestHashes` EasyTrack factories](lip-30.md#appendix-b---easy-track-factories-for-veb) let Curated and sDVT Node Operators submit exit requests through VEBO's `submitExitRequestsHash` without Oracle quorum. They are primarily a safety net for operators who lose access to validator signing keys and therefore cannot sign a voluntary exit. This need disappears: **CMv1** is being consolidated into CMv2, and **sDVT** runs distributed validators, where losing the keys is unlikely, and is going to be deprecated in the near future as well.
+The [`SubmitExitRequestHashes` EasyTrack factories](./lip-30.md#appendix-b---easy-track-factories-for-veb) let Curated and sDVT Node Operators submit exit requests through VEBO's `submitExitRequestsHash` without Oracle quorum. They are primarily a safety net for operators who lose access to validator signing keys and therefore cannot sign a voluntary exit. This need disappears: **CMv1** is being consolidated into CMv2, and **sDVT** runs distributed validators, where losing the keys is unlikely, and is going to be deprecated in the near future as well.
 
-**CSM and CMv2** trigger exits directly through the TWG and do not rely on this flow (see [Modules withdrawals flow](#modules-withdrawals-flow)).
+**CSM and CMv2** trigger exits directly through the TWG and do not rely on this flow (see [TriggerableWithdrawalsGateway](#triggerablewithdrawalsgateway-twg)).
 
 With no consumer left, the hash-delivery entry points and the EasyTrack factories built on them can be safely removed.
 
@@ -123,7 +123,7 @@ All three phases reuse the same machinery. It is driven by one governance-tunabl
 
 **PWR vs. FWR selection.** The Oracle always prefers a PWR. A validator is **PWR-eligible** when its module has `partialWithdrawalsAllowed` set in the `StakingRouter` (CMv2) and its balance is **at least 33 ETH**, i.e. at least 1 ETH above `MIN_ACTIVATION_BALANCE` (32 ETH). If the highest-ranked Node Operator has a PWR-eligible validator, the step takes a partial withdrawal of `min(EXIT_ITERATION_CHUNK, balance − MIN_ACTIVATION_BALANCE)` from it, leaving the validator active. Only if the operator has **no** PWR-eligible validator does the Oracle issue an **FWR** for its oldest validator — the one with the lowest validator index. This is the last ranking predicate in every phase. More than one step can select the same validator in one report. These allocations are combined into one PWR intent, so the final PWR can be larger than `EXIT_ITERATION_CHUNK`, but never larger than `MAX_PWR_AMOUNT` (2016 ETH, see [WithdrawalsOracle](#withdrawalsoracle)). Each WO report MUST contain at most one PWR intent per validator, and its amount MUST NOT exceed `MAX_PWR_AMOUNT`.
 
-**Forced exits are FWR-only.** Force-exit limits are counted in validators (`currentValidators − targetValidators`). Every request the iterator issues for an operator over its force-exit limit — MUST therefore be an FWR, and the PWR preference above does not apply to it. The iterator walks the operator's validators in ascending validator index and takes the first one with no in-flight PWR (see [No FWR over an unprocessed PWR](#shared-iterator-mechanics)); validators with an in-flight PWR are skipped. If every candidate has an in-flight PWR, the operator's forced exit waits for a later report.
+**Forced exits are FWR-only.** Force-exit limits are counted in validators (`currentValidators − targetValidators`). Every request the iterator issues for an operator over its force-exit limit MUST therefore be an FWR, and the PWR preference above does not apply to it. The iterator walks the operator's validators in ascending validator index and takes the first one with no in-flight PWR (see [No FWR over an unprocessed PWR](#shared-iterator-mechanics)); validators with an in-flight PWR are skipped. If every candidate has an in-flight PWR, the operator's forced exit waits for a later report.
 
 **No FWR over an unprocessed PWR.** The Oracle MUST NOT issue an FWR for a validator that has an in-flight PWR at any of these stages:
 
@@ -133,7 +133,7 @@ All three phases reuse the same machinery. It is driven by one governance-tunabl
 
 It can use an FWR only in a later report, once no PWR for that validator is left at any of these stages. See [Security Considerations](#security-considerations).
 
-A PWR added earlier in **this report** does not block an FWR. If a validator with no in-flight PWR is selected for an FWR after it already got PWR allocations in this report, the Oracle replaces its PWR intent with a single FWR intent, so the report never contains both a PWR and an FW R for the same validator.
+A PWR added earlier in **this report** does not block an FWR. If a validator with no in-flight PWR is selected for an FWR after it already got PWR allocations in this report, the Oracle replaces its PWR intent with a single FWR intent, so the report never contains both a PWR and an FWR for the same validator.
 
 **Exit-eligibility floor for freshly activated validators.** The CL silently drops any EIP-7002 withdrawal request — PWR or FWR — for a validator that has not yet been active for `SHARD_COMMITTEE_PERIOD` (256 epochs, ~27.3 hours) since its `activation_epoch`. The iterator MUST NOT select such a validator for withdrawal in any phase. This affects selection only: a validator still inside its `SHARD_COMMITTEE_PERIOD` window continues to count normally toward all stake and weight accounting.
 
@@ -150,6 +150,12 @@ available(T) = elBalance                // EL rewards vault + WithdrawalVault + 
              − depositLock(T)           // ETH expected to be consumed by new deposits
 
 Phase 1 adds requests until  requested + available(T) ≥ unfinalizedStETH
+```
+
+`depositLock(T)` is the ETH that new deposits are expected to take from the [deposit reserve](./lip-35.md#deposit-reserve) before `T`:
+
+```
+depositLock(T) = fullFrames(T) × min(depositsReserveTarget, MAX_STETH_WITHDRAWAL_AMOUNT) / 2
 ```
 
 `requested` counts each request at the ETH it brings in: `amount` for a PWR, and the validator's current **balance** for an FWR. If a validator has an FWR — in this report or in flight — its PWRs count **0**: the PWRs and the FWR together cannot bring in more than the validator's balance, and the FWR already counts all of it.
@@ -210,10 +216,10 @@ Phase 1 covers the current **withdrawal-queue (WQ) demand**, preferring PWRs ove
 
 1. **Forced-exit deviation** — operators over a force-exit limit first, by how far `currentValidators − targetValidators` exceeds the threshold. While an operator is over its force-exit limit, its selected validators are always exited with an **FWR**, skipping predicates 5–6 (see [Forced exits are FWR-only](#shared-iterator-mechanics)).
 2. **Soft-exit deviation** — same idea for soft-exit limits, after forced exits.
-3. **Module share-rate deviation** — modules above their `priority_exit_share_threshold` (relative to total protocol balance) get elevated priority.
-4. **Target-stake deviation** — operators furthest **above** their target stake exit first, where `targetStake = moduleStake × operatorWeight / moduleTotalWeight`. Operator weights come from [LIP-35](lip-35.md): read on-chain via `getOperatorWeights` for CMv2, aggregated via the Meta Registry for CMv1, and a uniform baseline weight elsewhere. For non-CMv2 modules, this criterion uses the module's and operator's own stake, with `externalStake = 0`.
+3. **Module exit-share deviation** — modules above their `priorityExitShareThreshold` (set in the `StakingRouter`, relative to total protocol balance) get elevated priority.
+4. **Target-stake deviation** — operators furthest **above** their target stake exit first, where `targetStake = moduleStake × operatorWeight / moduleTotalWeight`. Operator weights come from [LIP-35](./lip-35.md): read on-chain via `getOperatorWeights` for CMv2, aggregated via the Meta Registry for CMv1, and a uniform baseline weight elsewhere. For non-CMv2 modules, this criterion uses the module's and operator's own stake, with `externalStake = 0`.
 5. **Already-requested validators** — validators that already have PWR demand allocated to them **within this report** rank first, but only while their remaining balance stays PWR-eligible (at least 33 ETH). This concentrates exited balance into as few validators as possible, taking more balance from one validator before moving to the next.
-6. **Smallest PWR-eligible validator** — among the operator's PWR-eligible validators, prefer the one with the **smallest balance that is greater than or equal to 33 ETH** and take a PWR from it. This leaves the validator active.
+6. **Smallest PWR-eligible validator** — among the operator's PWR-eligible validators, prefer the one with the **smallest balance that is greater than or equal to 33 ETH** and take a PWR from it. This leaves the validator active. Since top-ups fill the oldest validators first, this drains the partially filled validator first and keeps fully topped-up validators at the cap, where their rewards keep being skimmed. Ties are broken by the lowest validator index.
 7. **Oldest validator (FWR)** — only if the operator has no PWR-eligible validator: the validator with the lowest validator index, exited with an FWR.
 
 #### Phase 2 — Forced validator exits
@@ -229,9 +235,9 @@ This phase applies **only to the CMv2 staking module** and adds exit demand agai
 
 **Data model.** Phase 3 and Phase 1 criterion 4 for CMv2 use the following definitions:
 
-Rebalancing works **per CMv2 node operator id**, but measures stake and weight the same way the CMv2 deposit allocator does ([LIP-33 Meta Registry](lip-33.md#meta-operators-registry)), including each operator's share of its `OperatorGroup`'s external (CMv1) stake.
+Rebalancing works **per CMv2 node operator id**, but measures stake and weight the same way the CMv2 deposit allocator does ([LIP-33 Meta Registry](./lip-33.md#meta-operators-registry)), including each operator's share of its `OperatorGroup`'s external (CMv1) stake.
 
-- **`operatorWeight`** — the operator's **effective** weight `ew_i = w_i × share_i / 10,000`, as returned by `getOperatorWeights` ([LIP-35](lip-35.md)).
+- **`operatorWeight`** — the operator's **effective** weight `ew_i = w_i × share_i / 10,000`, as returned by `getOperatorWeights` ([LIP-35](./lip-35.md)).
 - **`moduleTotalWeight`** — the sum of `operatorWeight` over operators participating in the calculation, **excluding** operators inside the grace period (see the grace period below).
 - **`externalStake`** — the operator's share of its group's external stake, `es_i = totalExternalStake × ew_i / Σ ew_group`. `0` for an operator whose group has no external operators.
 - **`currentStake`** = active CMv2 balance − in-flight withdrawals + incoming deposits + `externalStake`, where:
@@ -261,7 +267,12 @@ All five keys are editable by the CM Committee ([CMC](lip-33.md#cmc)) directly t
 
 While neither condition holds, Phase 3 stays dormant, so small temporary differences do not create exit churn.
 
-**Stopping condition.** Before each rebalancing allocation, the iterator MUST re-evaluate both trigger conditions, accounting for withdrawals already allocated in the current report in `currentStake` and recomputing `moduleStake` and `targetStake` using the definitions above. It MUST stop adding rebalancing requests as soon as **neither condition holds**. The `ACTIVE_REBALANCING_RATE_LIMIT` and the shared per-report exit limit remain independent bounds and may stop the phase before both trigger conditions become false.
+**Stopping condition.** The trigger conditions are evaluated once, at the start of Phase 3. If either holds, the iterator fixes `targetStake` of every participating operator at that moment and adds rebalancing requests until one of the following happens:
+
+1. `ACTIVE_REBALANCING_RATE_LIMIT` or the shared per-report exit limit is reached;
+2. every operator that was above its fixed `targetStake` at the start of Phase 3 has an excess over it below one `EXIT_ITERATION_CHUNK`, accounting for withdrawals already allocated in the current report.
+
+An operator receives further rebalancing allocations only while its excess over the fixed `targetStake` is at least one `EXIT_ITERATION_CHUNK`. Fixing the target stakes prevents them from moving as rebalancing withdrawals reduce `moduleStake`, and running down to the target rather than to the trigger thresholds prevents small subsequent deviations from re-triggering rebalancing in every report.
 
 A **new-operator grace period** applies: an operator is **excluded from the rebalancing calculation entirely** before its first validator activation and while fewer than `ACTIVE_REBALANCING_GRACE_PERIOD_EPOCHS` epochs have elapsed since that activation — its balance does not count toward `moduleStake`, its weight does not count toward `moduleTotalWeight`, and it is neither ranked nor targeted by rebalancing exits.
 
@@ -282,11 +293,13 @@ def in_grace_period(operator_keys, state, ref_epoch):
 
 **Bounds.** The total rebalancing stake added to the report is capped at `ACTIVE_REBALANCING_RATE_LIMIT`, which weighs a PWR at its `amount` and an FWR at the validator's balance capped at its maximum effective balance. Rebalancing requests also count toward the remaining shared [per-report exit limit](#shared-iterator-mechanics). Rebalancing reduces excess stake; it does not guarantee that the withdrawn ETH is redeposited or that it reaches a specific under-target operator. That depends on future withdrawal demand, available buffer ETH, and the normal deposit-allocation rules.
 
+**Weight changes.** CMv2 operator weights can change at any time, for example, due to ValMart weight boosts or strikes ([LIP-42](./lip-42.md)). Phase 3 uses the current weights, so a weight change can trigger rebalancing withdrawals from operators that became over-target. This is intended and bounded by `ACTIVE_REBALANCING_RATE_LIMIT`.
+
 **Ordering.** When it runs, the iterator ranks over-target CMv2 operators by, in order:
 
 1. **Target-stake deviation** — node operators rank by the deviation `currentStake − targetStake`; the operator furthest **above** target ranks first.
 2. **Already-requested validators** — validators with PWR demand already allocated **within this report** rank first, concentrating exited balance into as few validators as possible.
-3. **Smallest PWR-eligible validator** — prefer the validator with the smallest balance that is greater than or equal to 33 ETH and take a PWR from it, so the validator stays active.
+3. **Smallest PWR-eligible validator** — prefer the validator with the smallest balance that is greater than or equal to 33 ETH and take a PWR from it, so the validator stays active. Ties are broken by the lowest validator index.
 4. **Oldest validator (FWR)** — only if the operator has no PWR-eligible validator: the validator with the lowest validator index, exited with an FWR.
 
 ### On-chain withdrawal intents
@@ -362,7 +375,7 @@ interface IWithdrawalsOracle {
 
 **VEBO limits.** The VEBO has two limits of its own today. Both are enforced only by `submitExitRequestsData`, so both are **removed** together with the hash-delivery path:
 
-- **Exit-balance rate limit** (`setExitRequestLimit` / `getExitRequestLimitFullInfo`, [LIP-35](lip-35.md#exit-rate-limit)). The rate of WO-path withdrawals is bounded by the Bus's consumer limits on the [TWG](#triggerablewithdrawalsgateway-twg) instead.
+- **Exit-balance rate limit** (`setExitRequestLimit` / `getExitRequestLimitFullInfo`, [LIP-35](./lip-35.md#exit-rate-limit)). The rate of WO-path withdrawals is bounded by the Bus's consumer limits on the [TWG](#triggerablewithdrawalsgateway-twg) instead.
 - **`maxValidatorsPerReport`** (`setMaxValidatorsPerReport` / `getMaxValidatorsPerReport`).
 
 `EXIT_REQUEST_LIMIT_MANAGER_ROLE`, which manages both, is removed as well, and the upgrade revokes it from its holders.
@@ -373,9 +386,13 @@ The per-report balance check against the `OracleReportSanityChecker` is kept und
 
 #### OracleReportSanityChecker
 
-The per-report check from [LIP-35](lip-35.md#sanity-checker) is kept: on `submitReportData`, the WO computes the report's total exit balance and calls `checkWithdrawalsOracleReport(totalExitBalanceEth)`, which reverts if it exceeds `maxBalanceWithdrawalRequestedPerReportInEth`.
+The per-report check from [LIP-35](./lip-35.md#sanity-checker) is kept: on `submitReportData`, the WO computes the report's total exit balance and calls `checkWithdrawalsOracleReport(totalExitBalanceEth)`, which reverts if it exceeds `maxBalanceWithdrawalRequestedPerReportInEth`.
 
-The check and its limit are renamed to match the WO, with logic and limit value unchanged: `checkExitBusOracleReport` → `checkWithdrawalsOracleReport`, and `ExitRequested` → `WithdrawalRequested` in the limit's `LimitsList` field, setter, role (`EXIT_REQUESTED` → `WITHDRAWAL_REQUESTED`) and event.
+The check and its limit are renamed to match the WO, with logic and limit value unchanged:
+
+- `checkExitBusOracleReport` → `checkWithdrawalsOracleReport`;
+- `maxBalanceExitRequestedPerReportInEth` → `maxBalanceWithdrawalRequestedPerReportInEth` in `LimitsList`, together with its setter and event;
+- `MAX_BALANCE_EXIT_REQUESTED_PER_REPORT_IN_ETH_ROLE` → `MAX_BALANCE_WITHDRAWAL_REQUESTED_PER_REPORT_IN_ETH_ROLE`. Since the role identifier changes, the upgrade grants the new role to the holders of the old one and revokes the old role.
 
 What changes is how the WO weighs a report, because it can now carry PWRs:
 
@@ -456,7 +473,7 @@ The queue offers no reordering or per-intent dismissal surface — requests exec
 
 #### TriggerableWithdrawalsGateway (TWG)
 
-**Unified request path.** The TWG becomes the single entry point for **all** withdrawal requests — partial and full. A new `triggerWithdrawals` method carrying a per-request `amount` (`0` = FWR, `> 0` = PWR) is added, and the existing full-exit-only **`triggerFullWithdrawals` is removed**. Its current consumers — the CSM `Ejector` (`voluntaryEject` and strikes-based ejection via `ValidatorStrikes._ejectByStrikes`) — migrate to `triggerWithdrawals`:
+**Unified request path.** The TWG becomes the single entry point for **all** withdrawal requests — partial and full. A new `triggerWithdrawals` method carrying a per-request `amount` (`0` = FWR, `> 0` = PWR) is added, and the existing full-exit-only **`triggerFullWithdrawals` is removed**. The modules' `Ejector` contracts (`voluntaryEject` and strikes-based ejection via `ValidatorStrikes._ejectByStrikes`) migrate to `triggerWithdrawals`, while the VEBO's `triggerExits`, the other current consumer, is removed (see [WithdrawalsOracle](#withdrawalsoracle)):
 
 ```solidity
 interface ITriggerableWithdrawalsGateway {
@@ -480,7 +497,7 @@ All callers go through this single entry point, and each draws from **its own** 
 
 As part of this, it **drops `_notifyStakingModules`**: the current TWG calls back into staking modules whenever it triggers an exit, via the Staking Router's `onValidatorExitTriggered`, which in turn calls the module's `onValidatorExitTriggered`. This callback existed to support late-exit-penalty accounting, which is removed in this release. Exits triggered through the TWG no longer notify staking modules, so any module-side logic hanging off that notification stops firing.
 
-**Rate limiter.** The single global count-based limit (`maxExitRequestsLimit`, `exitsPerFrame`, `frameDurationInSec`, measured in validator exits) is replaced with **per-consumer limits**. A consumer is the immediate caller of `triggerWithdrawals` (`msg.sender`): the `TriggerableWithdrawalsBus` for the WO path, and the `Ejector` of each staking module. Every consumer has two independent quotas with the same restoring-quota mechanics as today ([LIP-30, Appendix A](lip-30.md#appendix-a--limit-implementation)):
+**Rate limiter.** The single global count-based limit (`maxExitRequestsLimit`, `exitsPerFrame`, `frameDurationInSec`, measured in validator exits) is replaced with **per-consumer limits**. A consumer is the immediate caller of `triggerWithdrawals` (`msg.sender`): the `TriggerableWithdrawalsBus` for the WO path, and the `Ejector` of each staking module. Every consumer has two independent quotas with the same restoring-quota mechanics as today ([LIP-30, Appendix A](./lip-30.md#appendix-a--limit-implementation)):
 
 - **PWR limit** — denominated in ETH (gwei). Each PWR consumes its `amountGwei`.
 - **FWR limit** — denominated in validators. Each FWR consumes one unit, whatever the validator's balance or WC type.
@@ -526,8 +543,10 @@ Four rules apply:
 
 1. **Separate quotas.** A call consumes the sum of its PWR `amount`s from the caller's PWR quota and the number of its FWRs from the caller's FWR quota. Consumers never share quota.
 2. **Unset means zero.** A consumer without configured limits has zero quota, so any non-empty call from it reverts. A zero PWR limit disables PWRs for that consumer.
-3. **Max limit floors.** For each consumer, a non-zero PWR `maxLimit` MUST be ≥ `MAX_PWR_AMOUNT` (2016 ETH). The WO caps every PWR at `MAX_PWR_AMOUNT`, so a single request of either enabled type always fits once its quota has fully restored. These floors prevent the FIFO head from being permanently blocked by insufficient maximum quota capacity.
+3. **Max limit floors.** For each consumer, a non-zero PWR `maxLimit` MUST be ≥ `MAX_PWR_AMOUNT` (2016 ETH), and a non-zero FWR `maxLimit` is at least one validator by definition. The WO caps every PWR at `MAX_PWR_AMOUNT`, so a single request of either enabled type always fits once its quota has fully restored. These floors prevent the FIFO head from being permanently blocked by insufficient maximum quota capacity.
 4. **Revert on exhaustion.** If a batch exceeds either remaining quota of the caller, the TWG reverts the whole transaction; there is no partial processing. Callers must size their batches to fit both remaining quotas.
+
+**Pausability.** The new TWG remains pausable, as introduced in [LIP-30](./lip-30.md): `PAUSE_ROLE` is granted to the `CircuitBreaker` ([LIP-34](./lip-34.md)) and the DG Reseal Manager, and the TWG is registered in the `CircuitBreaker` with the same pauser committee as the current TWG.
 
 ##### Initial limits
 
@@ -594,7 +613,7 @@ Add a `withdrawalsOracle()` getter for the WO. Keep the `validatorsExitBusOracle
 
 #### OracleDaemonConfig
 
-This release **adds the following keys** to the contract: the iterator parameter shared by all modules (see [Shared iterator mechanics](#shared-iterator-mechanics)), and CMv2's five Phase 3 active-rebalancing keys (see [Phase 3 — Active rebalancing](#phase-3--active-rebalancing) for their meaning and defaults):
+This release **adds the following keys** to the contract: the iterator parameter shared by all modules (see [Shared iterator mechanics](#shared-iterator-mechanics)), and CMv2's five Phase 3 active-rebalancing keys (see [Phase 3 — Active rebalancing](#phase-3--active-rebalancing) for their meaning):
 
 | Key                                      | Type          | Default | Meaning                                                                                                                                                   |
 |------------------------------------------|---------------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -641,12 +660,13 @@ The bot is a convenience, not a trust assumption: `processWithdrawalIntents` sta
 - **Interference / DDoS by public callers.** The single FIFO queue keeps request order fixed by the Oracle report and avoids the FWR-replay attack surface.
 - **PWR/FWR concurrency for one validator.** The CL rejects an FWR while the validator has an unprocessed PWR. The FWR fee is lost and the request must be sent again. **The WO MUST NOT issue an FWR for a validator that has an in-flight PWR** — in the `TriggerableWithdrawalsBus` queue, in the EIP-7002 system contract queue, or in the CL `pending_partial_withdrawals` (see [No FWR over an unprocessed PWR](#shared-iterator-mechanics)). It may use an FWR only after the PWR has cleared all of them. A PWR from the same report is instead replaced by the FWR. The WO MUST never select a validator that already has an in-flight FWR.
 - **Module FWR / Oracle PWR race.** A Node Operator may independently request an FWR through the CMv2 module's `Ejector`, racing an Oracle PWR for the same validator. The outcome depends on which request the CL processes first: if the FWR is processed first, the validator's exit is initiated and the CL ignores the later PWR; if the PWR is already pending, the CL ignores the FWR. Either way, the ignored request still consumes its fee and quota. The initiating operator is responsible for this race and any wasted fee or quota. This limited interference and operational risk is accepted; no additional safeguards are required.
+- **Oracle withdrawal / consolidation race.** The Oracle treats a validator as a consolidation source only once it appears in `state.pending_consolidations`. A PWR or FWR issued while the validator's consolidation is still pending in the `ConsolidationBus` or the EIP-7251 request queue makes the CL reject the consolidation and waste its fee, so the consolidation has to be resubmitted. This risk is accepted since consolidations are coordinated with Node Operators, and after the end of the CMv1 -> CMv2 migration, consolidations should be rare.
 - **PWRs to non-PWR modules.** A PWR for a CSM `0x02` validator cannot be dismissed once queued without a DAO vote clearing the whole queue (see [Clearing the queue](#clearing-the-queue)), and its effect on CSM stake and bond accounting would be hard to unwind. The WO therefore enforces `partialWithdrawalsAllowed` on-chain instead of relying on the off-chain Oracle.
 - **Undeposited keys and module relabelling.** The per-report sanity limit and the `partialWithdrawalsAllowed` check both trust the `moduleId` written in the record, and the only link between that `moduleId` and the validator is the module's key registry. Modules store added keys without validating them, so an operator can add the pubkey of another module's validator as its own unused key. Without a deposit check, a dishonest Oracle quorum colluding with one such operator could then (a) list `0x02` validators under a `0x01` module, where each FWR weighs 32 ETH instead of 2048 ETH, and get a report accepted with up to 64 times the stake the per-report limit allows; or (b) list a validator of a non-PWR module (e.g. CSM `0x02`) under CMv2 and queue a PWR for it. In the current VEBO, the operator can remove the keys right after the report, and the events point at the colluding operator instead of the affected ones. No ETH leaves Lido's withdrawal credentials, but the stake loses rewards while it goes through the exit and deposit queues, and a queued EIP-7002 request cannot be cancelled. The WO therefore accepts only deposited keys (see [Key resolution](#withdrawalsoracle)): a deposited key cannot be removed or replaced, so the operator can no longer choose which pubkey a record resolves to. The remaining assumption lies on the deposit path: a module must not deposit a key that duplicates an existing Lido validator of another module.
 - **Per-consumer TWG limits.** Each consumer has its own quota, so a compromised or malfunctioning module `Ejector` can exhaust only its own limits and cannot block WO-path withdrawals or another module's ejections. The PWR limit, in ETH, caps how much stake partial withdrawals can move per frame. The FWR limit is counted in validators, so the stake it bounds depends on the consumer's WC type: up to ~32 ETH per FWR for `0x01` validators and up to 2048 ETH per FWR for `0x02` validators. The limits for `0x02` consumers are set lower in validator terms to account for this (see [Initial limits](#initial-limits)). Module consumers get a zero PWR limit, so the TWG itself rejects PWRs from module paths. For enabled withdrawal types, the max-limit floors prevent the WO queue head from being permanently blocked by insufficient maximum quota capacity: the head intent fits once the corresponding quota has fully restored.
-- **EIP-7002 fee risk.** Modeling of normal usage shows that high fees are unlikely at realistic batch sizes. Short-term spikes are absorbed by the Triggerable Withdrawals Bus Bot's maximum-fee threshold. See [EIP-7002 Partial Withdrawal Economics](https://hackmd.io/G82dyK7lQZWmO9vYNJ7fjA?view#EIP-7002-Fee-Dynamics).
+- **EIP-7002 fee risk.** Modeling of normal usage shows that high fees are unlikely at realistic batch sizes. Short-term spikes are absorbed by the Triggerable Withdrawals Bus Bot's maximum-fee threshold. If all consumers use their maximum TWG limits at the same time, the fee can briefly become prohibitive. This is unlikely and only delays requests until the fee decays. See [EIP-7002 Partial Withdrawal Economics](https://hackmd.io/G82dyK7lQZWmO9vYNJ7fjA?view#EIP-7002-Fee-Dynamics).
 - **Migration safety.** The explicit `ACTIVE_REBALANCING_ENABLED` switch ensures active rebalancing cannot interfere with migration sequencing.
-- **Grace period.** Excluding new operators from the rebalancing calculation entirely (no contribution to `moduleStake`/`moduleTotalWeight`, not ranked, not targeted) prevents them from inducing immediate rebalancing pressure right after onboarding. Residual risk: a drained operator can re-register under a fresh identity and re-receive stake through normal deposit allocation while immune to rebalancing for the grace window; this is bounded by CMv2 bond requirements and `ACTIVE_REBALANCING_RATE_LIMIT`.
+- **Grace period.** Excluding new operators from the rebalancing calculation entirely (no contribution to `moduleStake`/`moduleTotalWeight`, not ranked, not targeted) prevents them from inducing immediate rebalancing pressure right after onboarding. Residual risk: a drained operator can be re-onboarded under a fresh Node Operator id and re-receive stake through normal deposit allocation while immune to rebalancing for the grace window. This requires CMC to add the new Node Operator to an `OperatorGroup` via Easy Track (see [LIP-33](./lip-33.md#operator-addition-to-operatorgroup)) and is further bounded by `ACTIVE_REBALANCING_RATE_LIMIT`.
 
 ## Failure Modes
 
@@ -654,6 +674,7 @@ The bot is a convenience, not a trust assumption: `processWithdrawalIntents` sta
 - **Sustained EIP-7002 fee spike** — the Triggerable Withdrawals Bus Bot stays paused and queued intents wait for the duration of the spike, delaying WQ fulfillment. Mitigation: monitor execution-layer withdrawal-request fees and, if the delay becomes unacceptable, process the queue at the current fee (the call is permissionless) or raise the bot's maximum fee.
 - **TWG limit exhausted** — calls from the consumer whose PWR or FWR limit is exhausted revert until that quota restores. For the WO path, `processWithdrawalIntents` reverts and queued intents stay at the head of the queue; because the queue is FIFO, an exhausted FWR limit also holds back PWRs queued behind the head FWR (and vice versa). Other consumers are unaffected, since every consumer has its own limits.
 - **No-op requests** (a validator is already exiting, slashed, or is otherwise unaffected) — there is **no per-intent dismissal mechanism**. Every queued request MUST still be executed before the FIFO can advance, even when the CL will not apply it. Only a DAO vote can drop queued intents, and only by clearing the whole queue (see [Clearing the queue](#clearing-the-queue)).
+- **Faulty WO report** — queued intents can be executed by anyone, while clearing the queue requires a DAO vote. As an emergency measure, the TWG is paused via the `CircuitBreaker`, which stops all withdrawal requests, including those of the modules' `Ejector` contracts, until the DAO clears the queue and resumes the TWG.
 
 ## Copyright
 
