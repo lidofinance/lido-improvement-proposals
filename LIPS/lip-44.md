@@ -5,7 +5,7 @@ status: WIP
 author: Raman Siamionau (@F4ever)
 discussions-to: <create a thread on https://research.lido.fi/ and drop the link here>
 created: 2026-11-16
-updated: 2026-11-24
+updated: 2026-11-30
 ---
 
 # LIP-44. Optimistic Top-Ups for `0x02` Validators
