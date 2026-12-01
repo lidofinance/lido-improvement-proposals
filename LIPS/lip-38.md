@@ -617,15 +617,15 @@ A new contract is **added** that lets the CM Committee ([CMC](lip-33.md#cmc)) up
 - **Allowed keys** — the proxy MUST reject any key other than the five `ACTIVE_REBALANCING_*` keys. `OracleDaemonConfig` gates all keys behind a single `CONFIG_MANAGER_ROLE`, so the proxy's key allowlist is the only thing that stops the CMC from changing other Oracle parameters.
 - **Role** — the proxy is granted `CONFIG_MANAGER_ROLE` on `OracleDaemonConfig`. The CMC multisig itself MUST NOT hold the role.
 - **Initial values** — the keys are set by the DAO vote that enacts this LIP. The proxy only updates existing keys.
-- **Value validation** — the proxy MUST validate every value set by the CMC against the rules below and revert otherwise. Changing the bounds or the CMC address requires a DAO vote.
+- **Value validation** — the proxy MUST validate every value set by the CMC against the rules below and revert otherwise. The `MIN_VALUE` and `MAX_VALUE` bounds for each key will be agreed upon before deployment and published. Changing the bounds or the CMC address requires a DAO vote.
 
-| Key                                      | Type          | Allowed values    | Notes                                                                                                    |
-|------------------------------------------|---------------|-------------------|----------------------------------------------------------------------------------------------------------|
-| `ACTIVE_REBALANCING_ENABLED`             | bool          | `true` / `false`  | No bound; the CMC can switch Phase 3 on and off.                                                         |
-| `ACTIVE_REBALANCING_RATE_LIMIT`          | uint (ETH)    | TBD ≤ value ≤ TBD | Upper bound caps how much stake rebalancing can exit per report.                                         |
-| `ACTIVE_REBALANCING_OPERATOR_EXCESS_BP`  | uint (bp)     | TBD ≤ value ≤ TBD | Lower bound keeps small deviations from triggering rebalancing.                                          |
-| `ACTIVE_REBALANCING_MODULE_EXCESS_BP`    | uint (bp)     | TBD ≤ value ≤ TBD | Lower bound keeps small deviations from triggering rebalancing.                                          |
-| `ACTIVE_REBALANCING_GRACE_PERIOD_EPOCHS` | uint (epochs) | TBD ≤ value ≤ TBD | Lower bound protects newly onboarded operators; upper bound limits how long an operator can stay exempt. |
+| Key                                      | Type          | Allowed values                    | Notes                                                                                                    |
+|------------------------------------------|---------------|-----------------------------------|----------------------------------------------------------------------------------------------------------|
+| `ACTIVE_REBALANCING_ENABLED`             | bool          | `true` / `false`                  | No bound; the CMC can switch Phase 3 on and off.                                                         |
+| `ACTIVE_REBALANCING_RATE_LIMIT`          | uint (ETH)    | `MIN_VALUE` ≤ value ≤ `MAX_VALUE` | Upper bound caps how much stake rebalancing can exit per report.                                         |
+| `ACTIVE_REBALANCING_OPERATOR_EXCESS_BP`  | uint (bp)     | `MIN_VALUE` ≤ valu ≤ `MAX_VALUE` | Lower bound keeps small deviations from triggering rebalancing.                                          |
+| `ACTIVE_REBALANCING_MODULE_EXCESS_BP`    | uint (bp)     | `MIN_VALUE` ≤ value ≤ `MAX_VALUE` | Lower bound keeps small deviations from triggering rebalancing.                                          |
+| `ACTIVE_REBALANCING_GRACE_PERIOD_EPOCHS` | uint (epochs) | `MIN_VALUE` ≤ value ≤ `MAX_VALUE` | Lower bound protects newly onboarded operators; upper bound limits how long an operator can stay exempt. |
 
 ### Triggerable Withdrawals Bus Bot
 
