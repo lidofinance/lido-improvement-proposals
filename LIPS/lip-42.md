@@ -248,11 +248,11 @@ To eject such validators earlier, the Performance Oracle gives a validator two s
 
 Partial withdrawals introduced in [LIP-38](./lip-38.md) make the current ever-increasing per-validator balance accounting insufficient. CMv2 needs a new balance tracking mechanism that supports balance decreases.
 
-The solution is a balance checkpoint system. `keyConfirmedBalance` is deprecated, and a new `lastAccountingProofSlot` variable is introduced. `keyAllocatedBalance` is now updated according to the following rules:
+The solution is a balance checkpoint system. `keyConfirmedBalance` is deprecated, and a new `lastBalanceCheckpointSlot` variable is introduced. `keyAllocatedBalance` is now updated according to the following rules:
 
-- Top-up allocations increase `keyAllocatedBalance` immediately without recording `lastAccountingProofSlot`, since it takes time for the deposit to be applied on CL.
-- A balance proof from CL can only increase `keyAllocatedBalance`, and it updates `lastAccountingProofSlot`. Proofs with `BeaconState.balances[validatorIndex]` below the current `keyAllocatedBalance` are ignored and do not affect the checkpoint.
-- A partial withdrawal proof sets `keyAllocatedBalance` to `BeaconState.balances[validatorIndex]` at the proof slot, possibly lowering it, and updates `lastAccountingProofSlot`.
+- Top-up allocations increase `keyAllocatedBalance` immediately without recording `lastBalanceCheckpointSlot`, since it takes time for the deposit to be applied on CL.
+- A balance proof from CL can only increase `keyAllocatedBalance`, and it updates `lastBalanceCheckpointSlot`. Proofs with `BeaconState.balances[validatorIndex]` below the current `keyAllocatedBalance` are ignored and do not affect the checkpoint.
+- A partial withdrawal proof sets `keyAllocatedBalance` to `BeaconState.balances[validatorIndex]` at the proof slot, possibly lowering it, and updates `lastBalanceCheckpointSlot`.
 - Proofs for validators marked as withdrawn are rejected.
 
 Balance increases due to incoming consolidations are reported with ordinary balance proofs.
@@ -271,13 +271,13 @@ LIP-33 introduced `CuratedVerifier` for CMv2. LIP-42 changes it as follows:
 
 This method is identical to the LIP-33 version.
 
-##### `processValidatorWithdrawnProof`
+##### `processWithdrawnProof`
 
 This method is identical to the LIP-33 version.
 
 ##### `processBalanceProof`
 
-This method is similar to the LIP-33 version. The only difference is that it now updates `keyAllocatedBalance` and `lastAccountingProofSlot` on `CuratedModule` to the new balance and the proof slot.
+This method is similar to the LIP-33 version. The only difference is that it now updates `keyAllocatedBalance` and `lastBalanceCheckpointSlot` on `CuratedModule` to the new balance and the proof slot.
 
 ##### `processPartialWithdrawalProof`
 
@@ -286,7 +286,7 @@ Reports partial withdrawals from CL. A withdrawal is considered partial if:
 - the validator's withdrawal epoch is ahead of the current epoch;
 - `BeaconState.balances[validatorIndex]` at the proof slot is below `MAX_EFFECTIVE_BALANCE`.
 
-Once a partial withdrawal is reported, `keyAllocatedBalance` is updated to the new balance, and `lastAccountingProofSlot` is set to the proof slot.
+Once a partial withdrawal is reported, `keyAllocatedBalance` is updated to the new balance, and `lastBalanceCheckpointSlot` is set to the proof slot.
 
 ##### `processHistoricalPartialWithdrawalProof`
 
@@ -297,8 +297,8 @@ This method is a version of `processPartialWithdrawalProof` for historical proof
 The only historical method is `processHistoricalPartialWithdrawalProof`. Other methods do not need historical versions for these reasons:
 
 - `processSlashedProof` – once slashed, a validator stays slashed forever, so any later state of the validator can be used.
-- `processValidatorWithdrawnProof` – once `withdrawable_epoch` is set for a validator, it is certain that the validator will eventually be withdrawn, so any later state of the validator can be used.
-- `processBalanceProof` – `CuratedModule` accepts balance reports with an increased balance for any slot newer than `lastAccountingProofSlot` and has no high-water mark mechanism, so historical versions are unnecessary.
+- `processWithdrawnProof` – once `withdrawable_epoch` is set for a validator, it is certain that the validator will eventually be withdrawn, so any later state of the validator can be used.
+- `processBalanceProof` – `CuratedModule` accepts balance reports with an increased balance for any slot newer than `lastBalanceCheckpointSlot` and has no high-water mark mechanism, so historical versions are unnecessary.
 
 #### Proof-based exit accounting
 
@@ -384,7 +384,7 @@ CMC can block a Node Operator from receiving deposits by issuing an excessive nu
 
 A top-up is recorded immediately but may not be reflected on the consensus layer yet. If an earlier partial withdrawal proof arrives during this window, its checkpoint replaces the tracked balance and temporarily excludes the pending top-up from `keyAllocatedBalance`. A newer proof restores it once the deposit is applied.
 
-The current design accepts a temporary underestimate, which may allow some extra deposits. This is a deliberate choice to avoid a more severe failure. If `lastAccountingProofSlot` advanced immediately on a top-up, the system would reject valid partial withdrawal proofs, since they would appear to come from an old slot. That would lead to an overestimated allocation, which would restrict user deposits without need.
+The current design accepts a temporary underestimate, which may allow some extra deposits. This is a deliberate choice to avoid a more severe failure. If `lastBalanceCheckpointSlot` advanced immediately on a top-up, the system would reject valid partial withdrawal proofs, since they would appear to come from an old slot. That would lead to an overestimated allocation, which would restrict user deposits without need.
 
 ## Links
 
