@@ -15,7 +15,7 @@ This proposal fixes several known issues in the Lido core contracts and the off-
 
 The proposal makes four changes:
 
-1. **Withdrawal Queue.** Finalization batches follow report periods, and the queue locks exactly the ETH that the finalized requests can claim, up to about 1 wei of rounding per request. The proposal also fixes three smaller bugs: a resumed `calculateFinalizationBatches` call with a spent budget reverts with `InvalidState`, a front-run `permit` makes a withdrawal request revert, and `findCheckpointHints` reverts after one request that it cannot find.
+1. **Withdrawal Queue.** Finalization batches follow report periods, and the queue locks exactly the ETH that the finalized requests can claim, up to 2 wei of rounding per request. The proposal also fixes three smaller bugs: a resumed `calculateFinalizationBatches` call with a spent budget reverts with `InvalidState`, a front-run `permit` makes a withdrawal request revert, and `findCheckpointHints` reverts after one request that it cannot find.
 2. **Keys read on-chain by the oracle.** The oracle reads the used validator keys from the staking module contracts at the reference block instead of from Keys API. The keys and the node operators then come from the same block, and the oracle no longer depends on Keys API.
 3. **Deposit pause replay.** After the DAO unpauses deposits, anyone can submit the guardian's earlier pause signature again and pause deposits for up to the validity period of the signature. An unpause now revokes all earlier pause signatures.
 4. **Activation limit in the sanity checker.** Deposits to withdrawable validators are credited without the activation churn, so an honest report can exceed the activation limit of `OracleReportSanityChecker`, and an operator can cause this on purpose. The activation limit is removed.
@@ -27,7 +27,9 @@ We propose to:
 - upgrade `WithdrawalQueueERC721` to a new implementation in which `calculateFinalizationBatches` builds one batch per report period and charges the budget with the exact `prefinalize` price;
 - switch every module of `lido-oracle` from Keys API to on-chain reads of the used keys at the reference block;
 - make `DepositSecurityModule.unpauseDeposits` revoke the pause intents for earlier blocks. The fix is part of the new `DepositSecurityModule` that [LIP-44](./lip-44.md) deploys;
-- remove the activation limit `appearedEthAmountPerDayLimit` from `OracleReportSanityChecker`. The change is part of the replacement checker that [LIP-39](./lip-39.md) deploys;
+- remove the activation limit `appearedEthAmountPerDayLimit` from `OracleReportSanityChecker`. The change is part of the replacement checker that [LIP-39](./lip-39.md) deploys.
+
+The proposal requires [LIP-39](./lip-39.md) and [LIP-44](./lip-44.md).
 
 ## Motivation
 
@@ -84,7 +86,7 @@ The attack:
 2. The operator exits these validators.
 3. When the top-ups reach the head of the queue, the validators are withdrawable, and the top-ups are credited without the churn.
 
-A one-day report fails with `IncorrectTotalActivatedBalance` once the ETH activated through the churn and without it exceeds 59,648 ETH. Top-ups alone can do this. If the operator also stakes to Lido so that Lido deposits use the churn, 2,048 ETH of top-ups is enough. The rebase, withdrawal finalization and stVault reports wait until the limit, which grows with time, covers the amount. No funds are lost, but the attack can be repeated.
+A one-day report fails with `IncorrectTotalActivatedBalance` once the ETH activated through the churn and without it exceeds 59,648 ETH. Top-ups alone can do this. If Lido deposits use the whole churn of the day (57,600 ETH), more than 2,048 ETH of top-ups to withdrawable validators is enough. The operator can help with this by staking to Lido, but only while the deposits of Lido are at the head of the queue and no other deposits take part of the churn. The rebase, withdrawal finalization and stVault reports wait until the limit, which grows with time, covers the amount. No funds are lost, but the attack can be repeated.
 
 ## Specification
 
@@ -94,7 +96,7 @@ We propose a new implementation of `WithdrawalQueueERC721` with the changes belo
 
 #### Batches follow report periods
 
-A batch of `calculateFinalizationBatches` consists of exactly the requests placed during one report period, that is, requests with the same `reportTimestamp`. The share rate changes only inside the report transaction, so all requests of one period share the protocol share rate and are all nominal or all discounted. A period is never split across batches, so the rounding protection of [core#442](https://github.com/lidofinance/core/issues/442) is kept.
+A batch of `calculateFinalizationBatches` consists of exactly the requests placed during one report period, that is, requests with the same `reportTimestamp`. The share rate changes only inside the report transaction, so all requests of one period are placed at the same protocol share rate. The shares of a request are rounded down, so its own share rate can be above the protocol rate by less than one share of stETH. A period batch is therefore priced on one side of `_maxShareRate`, and only single requests within this rounding of `_maxShareRate` can be on the other side. Claims pay them less by at most this rounding (see [Known Issues](#known-issues)). A period is never split across batches, so the rounding protection of [core#442](https://github.com/lidofinance/core/issues/442) is kept.
 
 A new batch starts on every change of `reportTimestamp`. The loop stops when `batchesLength` reaches `MAX_BATCHES_LENGTH` (36) and a new batch is needed.
 
@@ -112,15 +114,19 @@ function _calcBatchToFinalize(
 ) internal pure returns (uint256 eth, uint256 shares);
 ```
 
-`eth` is the stETH of the range if its aggregate share rate is at or below `_maxShareRate`, and `shares * _maxShareRate / 1e27` otherwise. `calculateFinalizationBatches`, `prefinalize` and `_calculateClaimableEther` all use this helper.
+`eth` is the stETH of the range if its aggregate share rate is at or below `_maxShareRate`, and `shares * _maxShareRate / 1e27` otherwise. The helper compares `stETH * 1e27` with `shares * _maxShareRate` exactly, without a rounded share rate, so `eth = min(stETH, shares * _maxShareRate / 1e27)`. `calculateFinalizationBatches`, `prefinalize` and `_calculateClaimableEther` all use this helper.
 
-`calculateFinalizationBatches` charges each request with the growth of its batch price: `_calcBatchToFinalize(batchPreStart, request) - batchEth`, where `batchEth` is the price of the batch before the request. The batch price never decreases when the batch is extended. On a resumed call the view recomputes the price of the last batch from the state. As a result:
+`calculateFinalizationBatches` charges each request with the growth of its batch price: `_calcBatchToFinalize(batchPreStart, request) - batchEth`, where `batchEth` is the price of the batch before the request. The batch price never decreases when the batch is extended: both terms of the `min` are cumulative sums that never decrease, and `_maxShareRate` is the same for the whole call. With a rounded share rate in the comparison this would not hold: a request could move the batch from the nominal to the discounted side and lower its price. On a resumed call the view recomputes the price of the last batch from the state. As a result:
 
 ```
 prefinalize(batches).ethToLock == initial budget - remainingEthBudget
 ```
 
 to the wei, so a set of batches that the view returns always fits the budget.
+
+#### `prefinalize` enforces report periods
+
+`prefinalize` reverts with `BatchSpansReportPeriods()` if the first and the last request of a batch have different `reportTimestamp`. Request timestamps never decrease, so the whole batch is then in one period. The check costs one storage read per batch. A report can then lock only what its requests can claim, whatever batches the oracle submits.
 
 #### `InvalidState`
 
@@ -147,9 +153,13 @@ The oracle keeps using `calculateFinalizationBatches` as today and needs no chan
 
 Every module of `lido-oracle` (accounting, ejector and the performance oracles of the staking modules) reads the used validator keys from the staking module contracts at the reference block. A key is used if its index is below the number of deposited keys of its node operator. Modules never decrease this number and never change the keys below it. Node operators, keys and the rest of the contract state of a report then come from the same block.
 
-The oracle no longer uses Keys API and has no fallback to it.
+**One key set per report.** The oracle reads the keys once, at the reference block, and uses them also for reads at older blocks (the safe border search, past frames of the performance oracles). Used keys are never removed, so the set covers every earlier block, and Keys API also returned the latest keys there.
+
+The oracle no longer uses Keys API and has no fallback to it. The change requires a consensus version bump, see [Upgradability](#upgradability).
 
 **Unknown node operators.** The oracle fails instead of logging a warning when a used key belongs to a node operator that does not exist at the reference block. With keys read at the reference block this cannot happen, so the failure marks inconsistent data and stops the oracle from building a report that the contract rejects.
+
+**Duplicate keys.** If the same public key is used twice, in one module or in two, the oracle stops and builds no report. The oracle cannot tell which operator owns the validator. Used keys never change, so the oracle stays stopped until a release that resolves the duplicate, see [Known Issues](#known-issues).
 
 **Pre-deposited keys.** A third party can deposit to a vetted key before Lido does, so the key can be on the consensus layer before it is used at the reference block. Such a validator is not a Lido validator in this report and is counted neither in the total nor in any module. It becomes a Lido validator in the first report whose reference block includes the Lido deposit.
 
@@ -191,8 +201,6 @@ Removed:
 - the `appearedEthAmountPerDayLimit` field of `LimitsList` and of the packed limits;
 - `setAppearedEthAmountPerDayLimit` and `APPEARED_ETH_AMOUNT_PER_DAY_LIMIT_MANAGER_ROLE`.
 
-[LIP-39](./lip-39.md) already changes `LimitsList` and the selector of `setOracleReportLimits`, so removing the field adds no new incompatibility.
-
 #### Deployment
 
 The change is part of the replacement checker that [LIP-39](./lip-39.md) deploys, and this LIP does not deploy a checker of its own.
@@ -200,7 +208,7 @@ The change is part of the replacement checker that [LIP-39](./lip-39.md) deploys
 ### Upgradability
 
 - `WithdrawalQueueERC721` is behind `OssifiableProxy`. The DAO vote upgrades its implementation.
-- The oracle reads keys on-chain with no change to the report, so the consensus version of `AccountingOracle` does not change.
+- The on-chain key read requires a consensus version bump of every oracle that uses the keys: `AccountingOracle`, `ValidatorsExitBusOracle` and the performance oracles of the staking modules.
 - `DepositSecurityModule` is not upgradable. The fix ships in the DSM that LIP-44 deploys, see [DepositSecurityModule](#depositsecuritymodule).
 - `OracleReportSanityChecker` is not upgradable. The change ships in the checker that LIP-39 deploys, see [OracleReportSanityChecker](#oraclereportsanitychecker).
 - The vote does not change the storage layout of `WithdrawalQueueERC721`.
@@ -221,11 +229,7 @@ The change is part of the replacement checker that [LIP-39](./lip-39.md) deploys
 
 ### Withdrawal Queue
 
-The new implementation changes the batching of a view and the shared pricing helper. `prefinalize` and claims produce the same results as before for batches that do not mix nominal and discounted requests. The lock cannot exceed the budget that the view charged, so a report built from the view cannot revert in `finalize` for this reason. The `permit` fallback accepts a call only with an allowance that covers the request, so it grants no new spending rights.
-
-### On-chain keys
-
-The oracle trusts the execution client for the keys, as it already does for all other contract state. A key that is used at the reference block cannot change, so the set of keys is final for the report. The oracle checks the result for duplicate keys. Without a fallback, the execution client is the only source of keys: an execution client that cannot serve historical `eth_call` at the reference block stops the oracle, as it would for any other contract read. Before the release, the reads are tested on every execution client that the oracle members run, both at a recent block and at a block as old as the safe border search can read.
+The new implementation changes the batching of the view and the shared pricing helper. `prefinalize` and claims produce the same results as before for batches that do not mix nominal and discounted requests. The lock cannot exceed the budget that the view charged, so a report built from the view cannot revert in `finalize` for this reason. The `permit` fallback accepts a call only with an allowance that covers the request, so it grants no new spending rights.
 
 ### Deposit pause
 
@@ -237,9 +241,9 @@ The fix only adds a revert to `pauseDeposits`. A guardian can always pause with 
 
 **`activatedBalance` stays bounded by construction.** `postCLPendingBalance` is not negative, so `activatedBalance <= preCLPendingBalance + deposits`. The oracle cannot report as activated more ETH than Lido has funded into the pending queue. The upper bound of the pending balance (`IncorrectTotalPendingBalance`, with `externalPendingBalanceCapEth`) does not change.
 
-**The bounds that use `activatedBalance` become wider.** `maxPossibleActivatedBalance` bounds the increase of the validators balance and, with the consolidation allowance, the positive module deltas (the `grossPositiveModuleDeltas` invariant of LIP-39). Before, its activated part was at most about 59,648 ETH per day. Now it is at most the funded pending balance, which depends on the deposit volume and the length of the queue. A compromised oracle quorum can therefore report up to the whole funded pending balance as activated and attribute it to any modules. The CL total does not change, so stETH holders are not affected, but the balances of the modules are wrong until a correct report. A correct report then shows the hidden deposits in the pending balance again, and it fails `IncorrectTotalPendingBalance` until these deposits are activated on the consensus layer, so the misreport becomes visible.
+**The bounds that use `activatedBalance` become wider.** `maxPossibleActivatedBalance` bounds the increase of the validators balance and, with the consolidation allowance, the positive module deltas (the `grossPositiveModuleDeltas` invariant of LIP-39). Before, its activated part was at most about 59,648 ETH per day. Now it is at most the funded pending balance, which depends on the deposit volume and the length of the queue. A compromised oracle quorum can therefore report up to the whole funded pending balance as activated and attribute it to any module. The CL total does not change, so stETH holders are not affected, but the balances of the modules are wrong until a correct report. A correct report then shows the hidden deposits in the pending balance again, and it fails `IncorrectTotalPendingBalance` until these deposits are activated on the consensus layer, so the misreport becomes visible.
 
-**Oracle bugs that the limit caught.** The limit also detected a bug in the pending balance computation:
+**Oracle bugs that the limit caught.** The limit also caught bugs in the pending balance computation:
 
 - *The oracle loses pending deposits.* The CL total decreases by the lost amount, and the decrease limits of LIP-39 handle it as a negative rebase. Before, the activation limit caught this only above about 59,648 ETH per day.
 - *The oracle counts pending deposits as validators balance.* The CL total does not change, and no check catches it now. Before, it was caught only above the same amount. The effect is the same as the misattribution above.
@@ -249,16 +253,30 @@ The fix only adds a revert to `pauseDeposits`. A guardian can always pause with 
 ## Known Issues
 
 - `MAX_BATCHES_LENGTH` limits a report to 36 report periods of withdrawal requests. After a bunker mode longer than 36 reports, the backlog takes more than one report to finalize.
-- Claims price each request at its own share rate and round down, so up to about 1 wei per finalized request stays in `lockedEtherAmount`, as before the upgrade.
+- A duplicate used key stops every module of the oracle (accounting, ejector and performance oracles) until a code release, because used keys never change. Recovery needs a release with a rule for the owner of the duplicated validator.
+- Claims round down, and a request whose own share rate is above `_maxShareRate` only by the rounding of its shares is paid at `_maxShareRate`. So less than one share of stETH plus 1 wei, that is up to 2 wei while the share rate is below 2, can stay in `lockedEtherAmount` per finalized request, as before the upgrade.
 
 ## Links
 
 - [core#2039](https://github.com/lidofinance/core/issues/2039), [core#2040](https://github.com/lidofinance/core/issues/2040), [core#850](https://github.com/lidofinance/core/issues/850), [core#803](https://github.com/lidofinance/core/issues/803), [core#1632](https://github.com/lidofinance/core/issues/1632): Withdrawal Queue issues
 - [core#1947](https://github.com/lidofinance/core/issues/1947): deposit pause replay after an unpause
-- [LIP-44](./lip-44.md)
+- [LIP-44](./lip-44.md): Optimistic Top-Ups for 0x02 Validators
 - [LIP-39](./lip-39.md): Lean Oracle Rebase Sanity Check, which deploys the replacement `OracleReportSanityChecker`
 - [LIP-35](./lip-35.md): balance-based accounting, which introduces the pending balance and the activation limit
 
 ## Copyright
 
 Copyright and related rights waived via [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
+
+<!-- my book
+   ,   ,
+  /////|
+ ///// |
+|~~~|  |
+|===|  |
+|L  |  |
+| I |  |
+|  P| /
+|===|/
+'---'
+-->
