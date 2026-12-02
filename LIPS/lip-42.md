@@ -381,6 +381,10 @@ Instances of `LidoGovernanceLockVault.sol` are deployed via [BeaconProxy](https:
 
 CMC can block a Node Operator from receiving deposits by issuing an excessive number of strikes. Since the stake allocation weight also determines the Node Operator's target stake, excessive strikes can also lead to the withdrawal of the Node Operator's existing stake via active rebalancing (see [LIP-38](./lip-38.md)). This risk is accepted. CMC is expected to issue strikes only within its mandate.
 
+#### Stake allocation weight manipulation via cancelled requests
+
+A Node Operator can request a bonding ratio decrease or a fee discount decrease, which lowers its stake allocation weight immediately. The Node Operator can later cancel the request via `cancelCurveMultiplierReduction` or `cancelFeeShareDiscountCut`, which restores the weight immediately. Repeating this can cause excess rebalancing: the lowered weight reduces the Node Operator's target stake and may trigger active rebalancing (see [LIP-38](./lip-38.md)), while the restored weight directs deposits back to the Node Operator. Since Node Operators in CMv2 are trusted, the cancellation methods are kept for better UX, and Node Operators are expected not to abuse stake allocation this way. In case of abuse, CMC can penalize the Node Operator via the [General Delayed Penalty](./lip-33.md#general-penalty-with-confirmation).
+
 ### Known Issues
 
 #### Race condition in `keyAllocatedBalance` updates between top-ups and partial withdrawals
