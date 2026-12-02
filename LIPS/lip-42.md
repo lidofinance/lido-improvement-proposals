@@ -205,9 +205,9 @@ Since the [LIP-33](./lip-33.md) implementation, slashing penalties in CMv2 and C
 
 ![Slashing Penalties](./assets/lip-42/slashing.png)
 
-It is proposed to replace the Easy Track-based slashing penalties with an immediate automatic penalty. Once a validator is marked as slashed on CL, anyone can deliver a proof of it to the staking module. Upon delivery, a fixed penalty is applied immediately, so stETH holders are compensated for the approximate projected losses in time. The base value for the penalty is a new parameter in the `ParametersRegistry` contract, set per Node Operator type upon contract deployment, and the DAO can change it later. To penalize fairly, the base penalty is scaled by `keyAllocatedBalance`, the amount of stake allocated to the particular validator key.
+It is proposed to replace the Easy Track-based slashing penalties with an immediate automatic penalty. Once a validator is marked as slashed on CL, anyone can deliver a proof of it to the staking module. Upon delivery, a fixed penalty is applied immediately, so stETH holders are compensated for the approximate projected losses in time. Upon delivery, the validator is also considered withdrawn: any recorded strikes ejection penalty is applied together with the fixed penalty, and the validator's stake is removed from the Node Operator's and module's balances. No further withdrawal report is expected for a slashed validator. The base value for the penalty is a new parameter in the `ParametersRegistry` contract, set per Node Operator type upon contract deployment, and the DAO can change it later. To penalize fairly, the base penalty is scaled by the tracked balance of the validator, `32 ETH + keyAllocatedBalance`.
 
-The base penalty is calibrated to cover the direct losses of an isolated slashing and the missed rewards until the validator becomes withdrawable under normal exit queue conditions, using a `2048 ETH` validator as a reference, and is scaled linearly to the balance of the slashed validator. The parameter holds the penalty for a `32 ETH` validator, so a `2048 ETH` validator pays 64 times this value. Additional losses, such as correlation penalties or missed rewards due to a longer withdrawal delay, are expected to be reported in a form of a [General Delayed Penalty](./lip-33.md#general-penalty-with-confirmation) if needed. Since the settlement of the General Delayed Penalty is Easy Track gated, the trust assumptions for these additional losses remain unchanged compared to the LIP-33 approach. The fixed penalty itself, in turn, is applied automatically upon a permissionless proof without an Easy Track motion, and is bounded by the DAO-set parameter.
+The base penalty is calibrated to cover the direct losses of an isolated slashing and the missed rewards until the validator becomes withdrawable under normal exit queue conditions, using a `2048 ETH` validator as a reference, and is scaled linearly to the tracked balance of the slashed validator. The parameter holds the penalty for a `32 ETH` validator, so a `2048 ETH` validator pays 64 times this value. Additional losses, such as correlation penalties or missed rewards due to a longer withdrawal delay, are expected to be reported in a form of a [General Delayed Penalty](./lip-33.md#general-penalty-with-confirmation) if needed. Since the settlement of the General Delayed Penalty is Easy Track gated, the trust assumptions for these additional losses remain unchanged compared to the LIP-33 approach. The fixed penalty itself, in turn, is applied automatically upon a permissionless proof without an Easy Track motion, and is bounded by the DAO-set parameter.
 
 To give CMC and CSMC enough time to determine and report additional losses, the Node Operator cannot claim any excess bond, including staking rewards and fee split payouts, until 14 days after the slashed validator's `withdrawable_epoch` or after the report, whichever is later. If several slashed validators are reported for the same Node Operator, the latest of these deadlines applies, so a later report can extend the restriction but never shorten it.
 
@@ -261,7 +261,7 @@ Outgoing consolidations and full withdrawals are terminal events in the validato
 
 More details are in a [separate document](https://hackmd.io/@lido/new-balance-tracking-for-cmv2).
 
-#### Updated `Verifier` contract for CMv2 to support partial withdrawals and new balance tracking mechanism
+#### Updated `CuratedVerifier` contract to support partial withdrawals and new balance tracking mechanism
 
 > This feature applies to CMv2 only. CSM keeps the version of `Verifier` covered in [LIP-33](./lip-33.md).
 
@@ -273,7 +273,7 @@ This method is identical to the LIP-33 version.
 
 ##### `processWithdrawnProof`
 
-This method is identical to the LIP-33 version.
+This method is identical to the LIP-33 version, except that the exit balance is no longer derived from the deprecated `keyConfirmedBalance`. As before, a withdrawal balance deficit is not penalized automatically and is left to CMC (see [LIP-33](./lip-33.md#withdrawal-reporting-1)).
 
 ##### `processBalanceProof`
 
@@ -351,7 +351,7 @@ A new `ConsolidationController` contract manages intra-module consolidations wit
 
 ### Off-chain tooling
 
-The features above affect the following [off-chain tools](./lip-33.md#off-chain-tools-for-csm) described in LIP-33.
+The features above affect the following off-chain tools described in LIP-33 (for [CSM](./lip-33.md#off-chain-tools-for-csm) and [CM](./lip-33.md#off-chain-tools-for-cm)).
 
 #### Prover bot (`CSM Bot` and `CM Bot`)
 
@@ -370,6 +370,8 @@ The features above affect the following [off-chain tools](./lip-33.md#off-chain-
 ### Upgradability
 
 `ERC20LockBoostProvider.sol`, `AdditionalBondRegistry.sol`, `CustomFeeRegistry.sol`, and `NodeOperatorStrikes.sol` are upgradable via [OssifiableProxy](https://github.com/lidofinance/staking-modules/blob/main/src/lib/proxy/OssifiableProxy.sol) contracts.
+
+`ConsolidationController.sol` is not upgradable.
 
 Instances of `LidoGovernanceLockVault.sol` are deployed via [BeaconProxy](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/v5.4.0/contracts/proxy/beacon/BeaconProxy.sol) and share the same DAO-controlled [Beacon](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/v5.4.0/contracts/proxy/beacon/UpgradeableBeacon.sol).
 
