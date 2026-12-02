@@ -82,7 +82,7 @@ Deposits to withdrawable validators are limited only by `MAX_PENDING_DEPOSITS_PE
 
 The attack:
 
-1. The top-up bot tops up the validators of an operator of a permissionless module as usual, and the top-ups enter the queue.
+1. The depositor bot ([LIP-44](./lip-44.md)) tops up the validators of an operator of a permissionless module as usual, and the top-ups enter the queue.
 2. The operator exits these validators.
 3. When the top-ups reach the head of the queue, the validators are withdrawable, and the top-ups are credited without the churn.
 
@@ -96,7 +96,7 @@ We propose a new implementation of `WithdrawalQueueERC721` with the changes belo
 
 #### Batches follow report periods
 
-A batch of `calculateFinalizationBatches` consists of exactly the requests placed during one report period, that is, requests with the same `reportTimestamp`. The share rate changes only inside the report transaction, so all requests of one period are placed at the same protocol share rate. The shares of a request are rounded down, so its own share rate can be above the protocol rate by less than one share of stETH. A period batch is therefore priced on one side of `_maxShareRate`, and only single requests within this rounding of `_maxShareRate` can be on the other side. Claims pay them less by at most this rounding (see [Known Issues](#known-issues)). A period is never split across batches, so the rounding protection of [core#442](https://github.com/lidofinance/core/issues/442) is kept.
+A batch of `calculateFinalizationBatches` consists of exactly the requests placed during one report period, that is, requests with the same `reportTimestamp`. The share rate changes only inside the report transaction, so all requests of one period are placed at the same protocol share rate. The shares of a request are rounded down, so its stETH exceeds the value of its shares at the protocol rate by less than the value of one share, and its own share rate can be slightly above the protocol rate. A period batch is therefore priced on one side of `_maxShareRate`, and only single requests within this rounding of `_maxShareRate` can be on the other side. Claims pay them less by at most this rounding (see [Known Issues](#known-issues)). A period is never split across batches, so the rounding protection of [core#442](https://github.com/lidofinance/core/issues/442) is kept.
 
 A new batch starts on every change of `reportTimestamp`. The loop stops when `batchesLength` reaches `MAX_BATCHES_LENGTH` (36) and a new batch is needed.
 
@@ -159,7 +159,7 @@ The oracle no longer uses Keys API and has no fallback to it. The change require
 
 **Unknown node operators.** The oracle fails instead of logging a warning when a used key belongs to a node operator that does not exist at the reference block. With keys read at the reference block this cannot happen, so the failure marks inconsistent data and stops the oracle from building a report that the contract rejects.
 
-**Duplicate keys.** If the same public key is used twice, in one module or in two, the oracle stops and builds no report. The oracle cannot tell which operator owns the validator. Used keys never change, so the oracle stays stopped until a release that resolves the duplicate, see [Known Issues](#known-issues).
+**Duplicate keys.** If the same public key is used twice, in one module or in two, the oracle stops and builds no report. The oracle cannot tell which operator owns the validator. Used keys never change, so the oracle stays stopped until a release that resolves the duplicate, see [Known Issues](#known-issues). This is the same as with Keys API today.
 
 **Pre-deposited keys.** A third party can deposit to a vetted key before Lido does, so the key can be on the consensus layer before it is used at the reference block. Such a validator is not a Lido validator in this report and is counted neither in the total nor in any module. It becomes a Lido validator in the first report whose reference block includes the Lido deposit.
 
@@ -208,7 +208,7 @@ The change is part of the replacement checker that [LIP-39](./lip-39.md) deploys
 ### Upgradability
 
 - `WithdrawalQueueERC721` is behind `OssifiableProxy`. The DAO vote upgrades its implementation.
-- The on-chain key read requires a consensus version bump of every oracle that uses the keys: `AccountingOracle`, `ValidatorsExitBusOracle` and the performance oracles of the staking modules.
+- The on-chain key read requires a consensus version bump of every oracle that uses the keys: `AccountingOracle`, `WithdrawalsOracle` ([LIP-38](./lip-38.md), formerly `ValidatorsExitBusOracle`) and the performance oracles of the staking modules.
 - `DepositSecurityModule` is not upgradable. The fix ships in the DSM that LIP-44 deploys, see [DepositSecurityModule](#depositsecuritymodule).
 - `OracleReportSanityChecker` is not upgradable. The change ships in the checker that LIP-39 deploys, see [OracleReportSanityChecker](#oraclereportsanitychecker).
 - The vote does not change the storage layout of `WithdrawalQueueERC721`.
@@ -253,7 +253,7 @@ The fix only adds a revert to `pauseDeposits`. A guardian can always pause with 
 ## Known Issues
 
 - `MAX_BATCHES_LENGTH` limits a report to 36 report periods of withdrawal requests. After a bunker mode longer than 36 reports, the backlog takes more than one report to finalize.
-- A duplicate used key stops every module of the oracle (accounting, ejector and performance oracles) until a code release, because used keys never change. Recovery needs a release with a rule for the owner of the duplicated validator.
+- A duplicate used key stops every module of the oracle (accounting, ejector and performance oracles) until a code release, as it does with Keys API today, because used keys never change. Recovery needs a release with a rule for the owner of the duplicated validator.
 - Claims round down, and a request whose own share rate is above `_maxShareRate` only by the rounding of its shares is paid at `_maxShareRate`. So less than one share of stETH plus 1 wei, that is up to 2 wei while the share rate is below 2, can stay in `lockedEtherAmount` per finalized request, as before the upgrade.
 
 ## Links
