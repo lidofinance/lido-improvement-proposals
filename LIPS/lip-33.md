@@ -5,7 +5,7 @@ status: Implemented
 author: Dmitry Gusakov (@dgusakov), Sergey Khomutinin (@skhomuti), Dmitry Chernukhin (@madlabman), Vladimir Gorkavenko (@vgorkavenko)
 discussions-to: https://research.lido.fi/t/community-staking-module/5917, https://research.lido.fi/t/future-of-the-curated-module-cmv2-landscape/10929
 created: 2026-03-18
-updated: 2026-11-18
+updated: 2026-12-02
 ---
 
 # LIP-33. Community Staking Module v3 and Curated Module v2
@@ -1006,7 +1006,7 @@ It is also worth noting that a meaningful drop in the validator's balance might 
 
 The final consideration is the impact of the maximum possible withdrawal penalty on validators' bonding, especially its chain effects. In CSM, the 1% threshold means that, in the worst case, the penalty will be ~20 ETH. Given the expected bond of ~30 ETH per validator in 0x02 CSM, it will not cause any chain effects.
 
-> The reasoning above does not apply to the Curated Module. As described in [`CuratedVerifier.sol`](#CuratedVerifiersol), CM v2 does not report a permissionlessly supplied withdrawal amount at all: the exit balance reported to [`CuratedModule.sol`](#CuratedModulesol) is derived from the Oracle-confirmed `keyConfirmedBalance`, and any resulting deficit is handled off-chain and settled via [CMC](#CMC)'s [General penalty with confirmation](#General-penalty-with-confirmation) flow instead of an automated bond confiscation.
+> The reasoning above does not apply to the Curated Module. As described in [`CuratedVerifier.sol`](#CuratedVerifiersol), CM v2 does not report a permissionlessly supplied withdrawal amount at all: the exit balance reported to [`CuratedModule.sol`](#CuratedModulesol) is derived from `keyConfirmedBalance`, which is updated via permissionless balance proofs, and any resulting deficit is handled off-chain and settled via [CMC](#CMC)'s [General penalty with confirmation](#General-penalty-with-confirmation) flow instead of an automated bond confiscation.
 
 ##### Summary
 
