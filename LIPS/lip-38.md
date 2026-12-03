@@ -137,7 +137,7 @@ A PWR added earlier in **this report** does not block an FWR. If a validator wit
 
 **Exit-eligibility floor for freshly activated validators.** The CL silently drops any EIP-7002 withdrawal request — PWR or FWR — for a validator that has not yet been active for `SHARD_COMMITTEE_PERIOD` (256 epochs, ~27.3 hours) since its `activation_epoch`. The iterator MUST NOT select such a validator for withdrawal in any phase. This affects selection only: a validator still inside its `SHARD_COMMITTEE_PERIOD` window continues to count normally toward all stake and weight accounting.
 
-**Per-report exit limit.** The iterator stops adding requests when the report's total exit balance (`max_current_exit_balance`) reaches the per-report [sanity checker limit](#oraclereportsanitychecker). All three phases share this limit. Requests are weighed with the **same formula as the on-chain sanity check** — `amount` for a PWR, and max-EB weight for the module's WC type for an FWR. Independently, the iterator stops once the report holds 400 records (see [WithdrawalsOracle](#withdrawalsoracle)).
+**Per-report exit limit.** The iterator stops adding requests when the report's total exit balance (`max_current_exit_balance`) reaches the per-report [sanity checker limit](#oraclereportsanitychecker). All three phases share this limit. Requests are weighed with the **same formula as the on-chain sanity check** — `amount` for a PWR, and max-EB weight for the module's WC type for an FWR. Independently, the iterator stops once the report holds 200 records (see [WithdrawalsOracle](#withdrawalsoracle)).
 
 #### Income prediction
 
@@ -157,6 +157,8 @@ Phase 1 adds requests until  requested + available(T) ≥ unfinalizedStETH
 ```
 depositLock(T) = fullFrames(T) × min(depositsReserveTarget, MAX_STETH_WITHDRAWAL_AMOUNT) / 2
 ```
+
+`fullFrames(T)` is the number of complete **AccountingOracle** frames (1 day each) between the report's `refSlot` and `T`. It counts AO frames, so the WO report frequency does not affect `depositLock(T)`.
 
 `requested` counts each request at the ETH it brings in: `amount` for a PWR, and the validator's current **balance** for an FWR. If a validator has an FWR — in this report or in flight — its PWRs count **0**: the PWRs and the FWR together cannot bring in more than the validator's balance, and the FWR already counts all of it.
 
@@ -345,7 +347,9 @@ On `submitReportData`, the WO **MUST validate that every record with `amount > 0
 
 Otherwise, the whole call reverts.
 
-**Records per report.** A report MUST contain at most **400** records (`requestsCount ≤ 400`); otherwise `submitReportData` reverts. This is lower than the previous cap of 500 because of gas limits: every record is now written to storage in the `TriggerableWithdrawalsBus` queue instead of only being emitted as an event, and a 500-record report would not fit safely into a block. To reduce that cost, the Bus reuses storage slots of already processed intents (see [TriggerableWithdrawalsBus](#triggerablewithdrawalsbus)).
+**Records per report.** A report MUST contain at most **200** records (`requestsCount ≤ 200`); otherwise `submitReportData` reverts. This is lower than the previous cap of 500 because of gas limits: every record is now written to storage in the `TriggerableWithdrawalsBus` queue instead of only being emitted as an event, and a 500-record report would not fit safely into a block. To reduce that cost, the Bus reuses storage slots of already processed intents (see [TriggerableWithdrawalsBus](#triggerablewithdrawalsbus)). The smaller cap is offset by more frequent reports (see **Report frequency** below).
+
+**Report frequency.** The WO reports **9 times a day**: the upgrade sets the WO `HashConsensus` frame to **25 epochs** (~2.67 hours) via `setFrameConfig`, down from 45 epochs (~4.8 hours, 5 reports a day). 25 epochs divides the 225-epoch day evenly, so WO reference slots fall at the same times every day and stay aligned with the AccountingOracle frame. More frequent, smaller reports let the Oracle react to withdrawal demand sooner and keep each `submitReportData` call within the gas budget. Daily record capacity goes from 2,500 (5 × 500) to 1,800 (9 × 200); the daily exit-balance budget stays at 57,600 ETH (see [OracleReportSanityChecker](#oraclereportsanitychecker)).
 
 ```solidity
 interface IWithdrawalsOracle {
@@ -388,11 +392,19 @@ The per-report balance check against the `OracleReportSanityChecker` is kept und
 
 The per-report check from [LIP-35](./lip-35.md#sanity-checker) is kept: on `submitReportData`, the WO computes the report's total exit balance and calls `checkWithdrawalsOracleReport(totalExitBalanceEth)`, which reverts if it exceeds `maxBalanceWithdrawalRequestedPerReportInEth`.
 
-The check and its limit are renamed to match the WO, with logic and limit value unchanged:
+The check and its limit are renamed to match the WO, with the check logic unchanged:
 
 - `checkExitBusOracleReport` → `checkWithdrawalsOracleReport`;
 - `maxBalanceExitRequestedPerReportInEth` → `maxBalanceWithdrawalRequestedPerReportInEth` in `LimitsList`, together with its setter and event;
 - `MAX_BALANCE_EXIT_REQUESTED_PER_REPORT_IN_ETH_ROLE` → `MAX_BALANCE_WITHDRAWAL_REQUESTED_PER_REPORT_IN_ETH_ROLE`. Since the role identifier changes, the upgrade grants the new role to the holders of the old one and revokes the old role.
+
+**Limit value.** The per-report limit is scaled to the new [report frequency](#withdrawalsoracle), so that a day of reports can request at most 256 ETH per epoch:
+
+```
+maxBalanceWithdrawalRequestedPerReportInEth = 256 ETH × 225 epochs per day / 9 reports per day = 6,400 ETH
+```
+
+The upgrade sets the limit to **6,400 ETH**.
 
 What changes is how the WO weighs a report, because it can now carry PWRs:
 
@@ -552,12 +564,12 @@ Four rules apply:
 
 The upgrade sets the following limits.
 
-- **WO.** The limits are sized against the [per-report sanity limit](#oraclereportsanitychecker). The PWR `maxLimit` equals the most one report can carry: the full sanity limit for a report made entirely of PWRs.
+- **WO.** The PWR `maxLimit` holds **two full reports**: twice the [per-report sanity limit](#oraclereportsanitychecker) (2 × 6,400 ETH), the most two reports made entirely of PWRs can carry; the second report's worth absorbs a delayed or partially processed report. The FWR `maxLimit` holds **one full report**: the [records-per-report cap](#withdrawalsoracle) (200 validators). The restore rates refill 57,600 ETH and 1,800 validators a day, exactly 9 full reports; within one 25-epoch WO frame (9,600 s) they restore 200 intervals, i.e. 6,400 ETH and 200 validators, exactly one full report.
 - **Modules.** Modules trigger **FWRs only**: their `Ejector` paths (`voluntaryEject` and strikes-based ejection) are full-exit only, and PWRs for module validators go through the WO. Their PWR limit is therefore **0**, so the TWG rejects any PWR from a module path. FWR limits are lower for `0x02` modules, whose validators can hold up to 2048 ETH each.
 
 | Consumer (`msg.sender`)            | WC type | PWR `maxLimit`    | PWR restore   | FWR `maxLimit` | FWR restore          |
 |------------------------------------|---------|-------------------|---------------|----------------|----------------------|
-| WO (`TriggerableWithdrawalsBus`)   | mixed   | 11,520 ETH        | 32 ETH / 48 s | 400 validators | 5 validators / 288 s |
+| WO (`TriggerableWithdrawalsBus`)   | mixed   | 12,800 ETH        | 32 ETH / 48 s | 200 validators | 1 validator / 48 s   |
 | CSM (`Ejector`)                    | `0x01`  | 0 (PWRs disabled) | —             | 400 validators | 1 validator / 192 s  |
 | CSM `0x02` (`Ejector`)             | `0x02`  | 0 (PWRs disabled) | —             | 150 validators | 1 validator / 384 s  |
 | CMv2 (`Ejector`)                   | `0x02`  | 0 (PWRs disabled) | —             | 150 validators | 1 validator / 384 s  |
