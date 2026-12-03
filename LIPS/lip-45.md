@@ -13,12 +13,13 @@ created: 2026-11-26
 
 This proposal fixes several known issues in the Lido core contracts and the off-chain oracle. None of them lets anyone take funds. Four of them let a third party delay the daily oracle report or deposits, and one of them leaves a small amount of ETH locked in the withdrawal queue for good.
 
-The proposal makes four changes:
+The proposal makes five changes:
 
 1. **Withdrawal Queue.** Finalization batches follow report periods, and the queue locks exactly the ETH that the finalized requests can claim, up to 2 wei of rounding per request. The proposal also fixes three smaller bugs: a resumed `calculateFinalizationBatches` call with a spent budget reverts with `InvalidState`, a front-run `permit` makes a withdrawal request revert, and `findCheckpointHints` reverts after one request that it cannot find.
 2. **Keys read on-chain by the oracle.** The oracle reads the used validator keys from the staking module contracts at the reference block instead of from Keys API. The keys and the node operators then come from the same block, and the oracle no longer depends on Keys API.
 3. **Deposit pause replay.** After the DAO unpauses deposits, anyone can submit the guardian's earlier pause signature again and pause deposits for up to the validity period of the signature. An unpause now revokes all earlier pause signatures.
 4. **Activation limit in the sanity checker.** Deposits to withdrawable validators are credited without the activation churn, so an honest report can exceed the activation limit of `OracleReportSanityChecker`, and an operator can cause this on purpose. The activation limit is removed.
+5. **Neutral reference name.** The reference of an oracle report may stop being a slot if Ethereum changes its slot duration. `refSlot` in the sanity checker and the second-opinion oracle is renamed to `frameRef` in advance, so that these non-upgradable contracts stay correct if that happens.
 
 ## Abstract
 
@@ -27,7 +28,8 @@ We propose to:
 - upgrade `WithdrawalQueueERC721` to a new implementation in which `calculateFinalizationBatches` builds one batch per report period and charges the budget with the exact `prefinalize` price;
 - switch every module of `lido-oracle` from Keys API to on-chain reads of the used keys at the reference block;
 - make `DepositSecurityModule.unpauseDeposits` revoke the pause intents for earlier blocks. The fix is part of the new `DepositSecurityModule` that [LIP-44](./lip-44.md) deploys;
-- remove the activation limit `appearedEthAmountPerDayLimit` from `OracleReportSanityChecker`. The change is part of the replacement checker that [LIP-39](./lip-39.md) deploys.
+- remove the activation limit `appearedEthAmountPerDayLimit` from `OracleReportSanityChecker`. The change is part of the replacement checker that [LIP-39](./lip-39.md) deploys;
+- rename `refSlot` to `frameRef` in `OracleReportSanityChecker` and `SecondOpinionOracle`, which [LIP-39](./lip-39.md) deploys.
 
 The proposal requires [LIP-39](./lip-39.md) and [LIP-44](./lip-44.md).
 
@@ -87,6 +89,12 @@ The attack:
 3. The consensus layer postpones the top-ups until the validators are withdrawable and then credits them without the churn.
 
 A one-day report fails with `IncorrectTotalActivatedBalance` once the ETH activated through the churn and without it exceeds 59,648 ETH. Top-ups alone can do this. If Lido deposits use the whole churn of the day (57,600 ETH), more than 2,048 ETH of top-ups to withdrawable validators is enough.
+
+### Reference name
+
+Oracle frames are measured in slots and epochs today. Ethereum may change the slot time: [EIP-7782](https://eips.ethereum.org/EIPS/eip-7782) proposes 6-second slots, and [EIP-8198](https://eips.ethereum.org/EIPS/eip-8198) makes the slot time configurable at runtime. Either change would make frames shorter, so the oracle frames may have to move to wall-clock time. The reference of an oracle report would then be a timestamp instead of a slot.
+
+`OracleReportSanityChecker` and `SecondOpinionOracle` from [LIP-39](./lip-39.md) use the reference only as a lookup key. They work the same with a slot or a timestamp, but they call it `refSlot`. Misleading name would stay in the ABI, events and errors until the contracts are replaced. This proposal renames it in advance.
 
 ## Specification
 
@@ -203,16 +211,27 @@ Removed:
 
 `LimitsList` keeps `appearedEthAmountPerDayLimit` as a deprecated field, so the other fields keep their positions, as LIP-39 requires. The checker ignores it, `getOracleReportLimits()` returns `0` for it, and `setOracleReportLimits(...)` reverts with `IncorrectLimitValue` if it is not `0`.
 
+#### `refSlot` renamed to `frameRef`
+
+`refSlot` is renamed to `frameRef`, the reference of the Accounting Oracle consensus report:
+
+| Contract | Renamed |
+|---|---|
+| `ISecondOpinionOracle`, `SecondOpinionOracle` | `getReportHash(frameRef)`, `setReportHash(frameRef, reportHash)`, `ReportHashSet(frameRef, reportHash)` |
+| `OracleReportSanityChecker` | `SecondOpinionReportConfirmed(frameRef, reportHash)`, `ConsensusReportNotProcessing(frameRef)`, `SecondOpinionReportNotReady(frameRef)`, `SecondOpinionReportHashMismatch(frameRef, consensusHash, attestedHash)` |
+
+Only names change. Selectors, event topics and the ABI types stay the same.
+
 #### Deployment
 
-The change is part of the replacement checker that [LIP-39](./lip-39.md) deploys, and this LIP does not deploy a checker of its own.
+The changes are part of the replacement checker and the `SecondOpinionOracle` that [LIP-39](./lip-39.md) deploys, and this LIP does not deploy a checker of its own.
 
 ### Upgradability
 
 - `WithdrawalQueueERC721` is behind `OssifiableProxy`. The DAO vote upgrades its implementation.
 - The on-chain key read requires a consensus version bump of every oracle that uses the keys: `AccountingOracle`, `WithdrawalsOracle` ([LIP-38](./lip-38.md), formerly `ValidatorsExitBusOracle`) and the performance oracles of the staking modules.
 - `DepositSecurityModule` is not upgradable. The fix ships in the DSM that LIP-44 deploys, see [DepositSecurityModule](#depositsecuritymodule).
-- `OracleReportSanityChecker` is not upgradable. The change ships in the checker that LIP-39 deploys, see [OracleReportSanityChecker](#oraclereportsanitychecker).
+- `OracleReportSanityChecker` is not upgradable. The changes ship in the checker that LIP-39 deploys, see [OracleReportSanityChecker](#oraclereportsanitychecker).
 - The vote does not change the storage layout of `WithdrawalQueueERC721`.
 
 ## Rationale
