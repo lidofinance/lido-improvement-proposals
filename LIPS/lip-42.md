@@ -252,7 +252,7 @@ The solution is a balance checkpoint system. `keyConfirmedBalance` is deprecated
 
 - Top-up allocations increase `keyAllocatedBalance` immediately without recording `lastBalanceCheckpointSlot`, since it takes time for the deposit to be applied on CL.
 - A balance proof from CL can only increase `keyAllocatedBalance`, and it updates `lastBalanceCheckpointSlot`. Proofs with a balance that is not above the tracked one are rejected and do not affect the checkpoint.
-- A partial withdrawal proof sets `keyAllocatedBalance` to the part of `BeaconState.balances[validatorIndex]` in a recent block above 32 ETH, capped at 2016 ETH, possibly lowering it, and updates `lastBalanceCheckpointSlot`. Lowering requires a withdrawal newer than `lastBalanceCheckpointSlot`.
+- A partial withdrawal proof sets `keyAllocatedBalance` to the validator's balance in a recent block and updates `lastBalanceCheckpointSlot`. A decrease is accepted only if the withdrawal happened after `lastBalanceCheckpointSlot`.
 - Proofs for validators marked as withdrawn or slashed are rejected.
 
 Balance increases due to incoming consolidations are reported with ordinary balance proofs.
