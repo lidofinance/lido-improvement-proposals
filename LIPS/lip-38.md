@@ -137,7 +137,7 @@ A PWR added earlier in **this report** does not block an FWR. If a validator wit
 
 **Exit-eligibility floor for freshly activated validators.** The CL silently drops any EIP-7002 withdrawal request — PWR or FWR — for a validator that has not yet been active for `SHARD_COMMITTEE_PERIOD` (256 epochs, ~27.3 hours) since its `activation_epoch`. The iterator MUST NOT select such a validator for withdrawal in any phase. This affects selection only: a validator still inside its `SHARD_COMMITTEE_PERIOD` window continues to count normally toward all stake and weight accounting.
 
-**Per-report exit limit.** The iterator stops adding requests when the report's total exit balance (`max_current_exit_balance`) reaches the per-report [sanity checker limit](#oraclereportsanitychecker). All three phases share this limit. Requests are weighed with the **same formula as the on-chain sanity check** — `amount` for a PWR, and max-EB weight for the module's WC type for an FWR. Independently, the iterator stops once the report reaches its record limit: the smaller of the hard cap of 400 records and the number of records that fit into the report gas budget (see [Records per report](#withdrawalsoracle)).
+**Per-report exit limit.** The iterator stops adding requests when the report's total exit balance (`max_current_exit_balance`) reaches the per-report [sanity checker limit](#oraclereportsanitychecker). All three phases share this limit. Requests are weighed with the **same formula as the on-chain sanity check** — `amount` for a PWR, and max-EB weight for the module's WC type for an FWR. Independently, the iterator stops once the report reaches the hard cap of 370 records; the Oracle then trims the report further if it does not fit into one transaction (see [Gas-bounded report size](#withdrawalsoracle)).
 
 #### Income prediction
 
@@ -345,22 +345,22 @@ On `submitReportData`, the WO **MUST validate that every record with `amount > 0
 
 Otherwise, the whole call reverts.
 
-**Records per report.** A report MUST contain at most **400** records (`requestsCount ≤ 400`); otherwise `submitReportData` reverts. This is lower than the previous cap of 500 because of gas limits: every record is now written to storage in the `TriggerableWithdrawalsBus` queue instead of only being emitted as an event, and a 500-record report would not fit safely into a block. To reduce that cost, the Bus reuses storage slots of already processed intents (see [TriggerableWithdrawalsBus](#triggerablewithdrawalsbus)).
+**Records per report.** A report MUST contain at most **370** records (`requestsCount ≤ 370`); otherwise `submitReportData` reverts. This is lower than the previous cap of 500 because of gas limits: every record is now written to storage in the `TriggerableWithdrawalsBus` queue instead of only being emitted as an event. 370 is the most records that fit into one `submitReportData` transaction when every record is written into a reused queue slot. To reduce that cost, the Bus reuses storage slots of already processed intents (see [TriggerableWithdrawalsBus](#triggerablewithdrawalsbus)).
 
-**Gas-bounded report size.** The 400-record cap alone does not guarantee that a report fits into a transaction. The cost of a record depends on the state of the queue slots it is written to:
+**Gas-bounded report size.** The 370-record cap alone does not guarantee that a report fits into a transaction. The cost of a record depends on the state of the queue slots it is written to:
 
 - a slot that has never been written (zero) costs a full `SSTORE` from zero (~22,100 gas cold);
 - a slot reused from an already processed intent (non-zero) costs ~5,000 gas.
 
-Right after deployment none of the queue slots are "warmed up", and the queue also grows into fresh slots whenever it is not fully drained between reports (its tail moves past the highest index written so far). In these cases a report of 400 records can cost several times more than one written into reused slots and may not fit into the gas limit of the `submitReportData` transaction.
+Right after deployment none of the queue slots are "warmed up", and the queue also grows into fresh slots whenever it is not fully drained between reports (its tail moves past the highest index written so far). In these cases a report of 370 records does not fit into the gas limit of the `submitReportData` transaction: when all records go into fresh slots, at most about **300** records fit. The on-chain cap is not lowered to this worst case; the Oracle manages the actual report size between ~300 and 370 records as described below.
 
-The off-chain Oracle therefore MUST estimate the number of records per report from the gas available, not use a fixed count:
+The off-chain Oracle therefore MUST size the report by emulating its submission instead of using a fixed count or an off-chain gas model:
 
-1. Read the queue state at `refSlot`: the current `tail` and which slots from `tail` onwards already hold non-zero values.
-2. Estimate the gas cost of each next record — the fresh-slot or reused-slot cost of its storage writes, plus the fixed per-record overhead (key resolution through the `StakingRouter`, the deposited-key check, the `partialWithdrawalsAllowed` check, and the `WithdrawalRequested` event) — on top of the fixed cost of the report itself (consensus checks, sanity check).
-3. Stop adding records once the next one would exceed the report gas budget.
+1. Build the report with the maximum number of records the iterator produces (up to 370).
+2. Emulate the `submitReportData` transaction against the state at `refSlot` and check that it executes successfully within the per-transaction gas limit.
+3. If it does not fit, drop the record the iterator added last and emulate again. Repeat, one record at a time, until the report fits.
 
-The report gas budget is a margin below the block gas limit and is stored in `OracleDaemonConfig` as `WO_REPORT_GAS_BUDGET` (see [OracleDaemonConfig](#oracledaemonconfig)). All Oracle members MUST compute the limit from the same on-chain state at `refSlot` and the same budget, so that their reports match and form a quorum. The effective record limit is `min(400, records that fit into the budget)`; demand that does not fit stays open and is covered by subsequent reports. As slots get reused, the gas per record drops, and reports can carry up to the full 400 records.
+All Oracle members MUST emulate against the same on-chain state at `refSlot`, so that they arrive at the same record count and their reports match and form a quorum. Demand that does not fit stays open and is covered by subsequent reports. As slots get reused, the gas per record drops, and reports can carry up to the full 370 records.
 
 ```solidity
 interface IWithdrawalsOracle {
@@ -567,12 +567,12 @@ Four rules apply:
 
 The upgrade sets the following limits.
 
-- **WO.** The limits are sized against the [per-report sanity limit](#oraclereportsanitychecker). The PWR `maxLimit` equals the most one report can carry: the full sanity limit for a report made entirely of PWRs. The FWR limit is a **number of validators**, as with the VEBO today (`maxValidatorsPerReport` and the LIP-30 TWG limit): its `maxLimit` of 400 validators equals the [record cap](#withdrawalsoracle) of one report, so a report made entirely of FWRs fits into a fully restored FWR quota.
+- **WO.** The limits are sized against the [per-report sanity limit](#oraclereportsanitychecker). The PWR `maxLimit` equals the most one report can carry: the full sanity limit for a report made entirely of PWRs. The FWR limit is a **number of validators**, as with the VEBO today (`maxValidatorsPerReport` and the LIP-30 TWG limit): its `maxLimit` of 370 validators equals the [record cap](#withdrawalsoracle) of one report, so a report made entirely of FWRs fits into a fully restored FWR quota.
 - **Modules.** Modules trigger **FWRs only**: their `Ejector` paths (`voluntaryEject` and strikes-based ejection) are full-exit only, and PWRs for module validators go through the WO. Their PWR limit is therefore **0**, so the TWG rejects any PWR from a module path. FWR limits are lower for `0x02` modules, whose validators can hold up to 2048 ETH each.
 
 | Consumer (`msg.sender`)            | WC type | PWR `maxLimit`    | PWR restore   | FWR `maxLimit` | FWR restore          |
 |------------------------------------|---------|-------------------|---------------|----------------|----------------------|
-| WO (`TriggerableWithdrawalsBus`)   | mixed   | 11,520 ETH        | 32 ETH / 48 s | 400 validators | 5 validators / 288 s |
+| WO (`TriggerableWithdrawalsBus`)   | mixed   | 11,520 ETH        | 32 ETH / 48 s | 370 validators | 5 validators / 288 s |
 | CSM (`Ejector`)                    | `0x01`  | 0 (PWRs disabled) | —             | 400 validators | 1 validator / 192 s  |
 | CSM `0x02` (`Ejector`)             | `0x02`  | 0 (PWRs disabled) | —             | 150 validators | 1 validator / 384 s  |
 | CMv2 (`Ejector`)                   | `0x02`  | 0 (PWRs disabled) | —             | 150 validators | 1 validator / 384 s  |
@@ -628,12 +628,11 @@ Add a `withdrawalsOracle()` getter for the WO. Keep the `validatorsExitBusOracle
 
 #### OracleDaemonConfig
 
-This release **adds the following keys** to the contract: the iterator parameter shared by all modules (see [Shared iterator mechanics](#shared-iterator-mechanics)), the report gas budget (see [Gas-bounded report size](#withdrawalsoracle)), and CMv2's five Phase 3 active-rebalancing keys (see [Phase 3 — Active rebalancing](#phase-3--active-rebalancing) for their meaning):
+This release **adds the following keys** to the contract: the iterator parameter shared by all modules (see [Shared iterator mechanics](#shared-iterator-mechanics)) and CMv2's five Phase 3 active-rebalancing keys (see [Phase 3 — Active rebalancing](#phase-3--active-rebalancing) for their meaning):
 
 | Key                                      | Type          | Default | Meaning                                                                                                                                                   |
 |------------------------------------------|---------------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `EXIT_ITERATION_CHUNK`                   | uint (ETH)    | 32      | Fixed unit of demand the iterator allocates per step.                                                                                                     |
-| `WO_REPORT_GAS_BUDGET`                   | uint (gas)    | —       | Max estimated gas of a `submitReportData` transaction; bounds the number of records per report.                                                           |
 | `ACTIVE_REBALANCING_ENABLED`             | bool          | —       | Global on/off for Phase 3.                                                                                                                                |
 | `ACTIVE_REBALANCING_RATE_LIMIT`          | uint (ETH)    | —       | Max stake that may exit for rebalancing in one WO report.                                                                                                 |
 | `ACTIVE_REBALANCING_OPERATOR_EXCESS_BP`  | uint (bp)     | —       | Operator-level trigger: `currentStake` over `targetStake` as a share of `targetStake`.                                                                    |
