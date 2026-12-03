@@ -83,10 +83,10 @@ Deposits to withdrawable validators are limited only by `MAX_PENDING_DEPOSITS_PE
 The attack:
 
 1. The depositor bot ([LIP-44](./lip-44.md)) tops up the validators of an operator of a permissionless module as usual, and the top-ups enter the queue.
-2. The operator exits these validators.
-3. When the top-ups reach the head of the queue, the validators are withdrawable, and the top-ups are credited without the churn.
+2. While the top-ups are pending, the operator exits these validators.
+3. The consensus layer postpones the top-ups until the validators are withdrawable and then credits them without the churn.
 
-A one-day report fails with `IncorrectTotalActivatedBalance` once the ETH activated through the churn and without it exceeds 59,648 ETH. Top-ups alone can do this. If Lido deposits use the whole churn of the day (57,600 ETH), more than 2,048 ETH of top-ups to withdrawable validators is enough. The operator can help with this by staking to Lido, but only while the deposits of Lido are at the head of the queue and no other deposits take part of the churn. The rebase, withdrawal finalization and stVault reports wait until the limit, which grows with time, covers the amount. No funds are lost, but the attack can be repeated.
+A one-day report fails with `IncorrectTotalActivatedBalance` once the ETH activated through the churn and without it exceeds 59,648 ETH. Top-ups alone can do this. If Lido deposits use the whole churn of the day (57,600 ETH), more than 2,048 ETH of top-ups to withdrawable validators is enough.
 
 ## Specification
 
@@ -193,13 +193,15 @@ The fix is part of the new `DepositSecurityModule` that [LIP-44](./lip-44.md) de
 
 - reverts with `IncorrectTotalPendingBalance` if `postCLPendingBalance > preCLPendingBalance + deposits + externalPendingBalanceCapEth`;
 - computes `activatedBalance = max(preCLPendingBalance + deposits - postCLPendingBalance, 0)`;
-- returns `maxPossibleActivatedBalance = activatedBalance + APR safety cap`, which bounds the validators balance increase (`IncorrectTotalCLBalanceIncrease`) and, with the consolidation allowance, the positive module deltas (`IncorrectTotalModuleValidatorsBalanceIncrease`).
+- returns `maxPossibleActivatedBalance = activatedBalance + ordinaryCLRewardsAllowance` for the per-module invariant of [LIP-39](./lip-39.md) (`IncorrectTotalModuleValidatorsBalanceIncrease`). This is its only use: the aggregate CL growth is checked by the rebase limits of LIP-39, which do not use `activatedBalance`.
 
 Removed:
 
 - the `IncorrectTotalActivatedBalance` error;
-- the `appearedEthAmountPerDayLimit` field of `LimitsList` and of the packed limits;
+- the `appearedEthAmountPerDayLimit` field of the packed limits;
 - `setAppearedEthAmountPerDayLimit` and `APPEARED_ETH_AMOUNT_PER_DAY_LIMIT_MANAGER_ROLE`.
+
+`LimitsList` keeps `appearedEthAmountPerDayLimit` as a deprecated field, so the other fields keep their positions, as LIP-39 requires. The checker ignores it, `getOracleReportLimits()` returns `0` for it, and `setOracleReportLimits(...)` reverts with `IncorrectLimitValue` if it is not `0`.
 
 #### Deployment
 
@@ -223,7 +225,7 @@ The change is part of the replacement checker that [LIP-39](./lip-39.md) deploys
 
 **Why an unpause revokes intents by block.** Storing one block number invalidates every earlier intent at once and needs no change to the signed message or to the council daemon. The alternative, to mark each accepted signature as used, does not stop an intent that was signed but not relayed before the unpause, and it lets a guardian's other valid intents pause deposits again.
 
-**Why remove the activation limit instead of changing it.** The contract cannot verify the activated amount. It does not see which deposits went through the churn and which went to withdrawable validators, and deposits to withdrawable validators are limited by count, not by amount. So any limit below the whole pending balance can reject an honest report, and the whole pending balance is already the bound by construction. Removing the limit costs little security: the activated amount only splits the CL balance between the pending balance and the validators and does not change the rebase. What is lost is a tighter bound on the validators and module balance growth, see [Security Considerations](#activation-limit).
+**Why remove the activation limit instead of changing it.** The contract does not see which deposits went through the churn, and deposits to withdrawable validators are limited by count, not by amount. So any limit below the funded pending balance can reject an honest report, and the funded pending balance is already the bound by construction. The limit does not protect the rebase. Only the bound on the growth of the module balances becomes wider, see [Security Considerations](#activation-limit).
 
 ## Security Considerations
 
@@ -237,18 +239,18 @@ The fix only adds a revert to `pauseDeposits`. A guardian can always pause with 
 
 ### Activation limit
 
-**The rebase does not depend on the removed limit.** `activatedBalance` only says how the CL balance of Lido is split between the pending balance and the validators. Moving ETH from one to the other does not change `postCLValidatorsBalance + postCLPendingBalance`, so it does not change the rebase. The rebase stays bounded by the aggregate check of [LIP-39](./lip-39.md).
+**The rebase does not depend on the removed limit.** `activatedBalance` only splits the CL balance of Lido between the pending balance and the validators. The split does not change `postCLValidatorsBalance + postCLPendingBalance`, so the rebase stays bounded by the aggregate check of [LIP-39](./lip-39.md).
 
-**`activatedBalance` stays bounded by construction.** `postCLPendingBalance` is not negative, so `activatedBalance <= preCLPendingBalance + deposits`. The oracle cannot report as activated more ETH than Lido has funded into the pending queue. The upper bound of the pending balance (`IncorrectTotalPendingBalance`, with `externalPendingBalanceCapEth`) does not change.
+**`activatedBalance` stays bounded by construction.** `postCLPendingBalance` is not negative, so `activatedBalance <= preCLPendingBalance + deposits`: the oracle cannot report as activated more ETH than Lido has funded. The cap of the pending balance (`IncorrectTotalPendingBalance`) does not change.
 
-**The bounds that use `activatedBalance` become wider.** `maxPossibleActivatedBalance` bounds the increase of the validators balance and, with the consolidation allowance, the positive module deltas (the `grossPositiveModuleDeltas` invariant of LIP-39). Before, its activated part was at most about 59,648 ETH per day. Now it is at most the funded pending balance, which depends on the deposit volume and the length of the queue. A compromised oracle quorum can therefore report up to the whole funded pending balance as activated and attribute it to any module. The CL total does not change, so stETH holders are not affected, but the balances of the modules are wrong until a correct report. A correct report then shows the hidden deposits in the pending balance again, and it fails `IncorrectTotalPendingBalance` until these deposits are activated on the consensus layer, so the misreport becomes visible.
+**The per-module bound becomes wider.** The activated part of the `grossPositiveModuleDeltas` bound of LIP-39 was at most about 59,648 ETH per day. Now it is the funded pending balance. A compromised oracle quorum can report all of it as activated and attribute it to any module. stETH holders are not affected, but the balances of the modules, and with them the reward shares of the modules, are wrong until a correct report. That report shows the hidden deposits in the pending balance again. It fails `IncorrectTotalPendingBalance` if they exceed its deposits plus `externalPendingBalanceCapEth`, so the misreport becomes visible. A smaller misreport is fixed by the correct report without an alert.
 
 **Oracle bugs that the limit caught.** The limit also caught bugs in the pending balance computation:
 
-- *The oracle loses pending deposits.* The CL total decreases by the lost amount, and the decrease limits of LIP-39 handle it as a negative rebase. Before, the activation limit caught this only above about 59,648 ETH per day.
+- *The oracle loses pending deposits.* The CL total decreases by the lost amount, so under LIP-39 the report needs the committee or reverts. Before, the activation limit caught this only above about 59,648 ETH per day.
 - *The oracle counts pending deposits as validators balance.* The CL total does not change, and no check catches it now. Before, it was caught only above the same amount. The effect is the same as the misattribution above.
 
-**The attack no longer works.** The checks that remain accept a report with deposits credited without the churn. ETH credited to withdrawable validators is part of `activatedBalance`, so the validators balance increase and the module deltas stay within `maxPossibleActivatedBalance`. The sweep then moves this ETH to the withdrawal vault, as for any withdrawable validator.
+**The attack no longer works.** Deposits credited without the churn are part of `activatedBalance`, so the checks that remain accept the report.
 
 ## Known Issues
 
