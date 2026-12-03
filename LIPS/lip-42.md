@@ -252,7 +252,7 @@ The solution is a balance checkpoint system. `keyConfirmedBalance` is deprecated
 
 - Top-up allocations increase `keyAllocatedBalance` immediately without recording `lastBalanceCheckpointSlot`, since it takes time for the deposit to be applied on CL.
 - A balance proof from CL can only increase `keyAllocatedBalance`, and it updates `lastBalanceCheckpointSlot`. Proofs with a balance that is not above the tracked one are rejected and do not affect the checkpoint.
-- A partial withdrawal proof sets `keyAllocatedBalance` to the part of `BeaconState.balances[validatorIndex]` at the proof slot above 32 ETH, capped at 2016 ETH, possibly lowering it, and updates `lastBalanceCheckpointSlot`.
+- A partial withdrawal proof sets `keyAllocatedBalance` to the part of `BeaconState.balances[validatorIndex]` in a recent block above 32 ETH, capped at 2016 ETH, possibly lowering it, and updates `lastBalanceCheckpointSlot`. Lowering requires a withdrawal newer than `lastBalanceCheckpointSlot`.
 - Proofs for validators marked as withdrawn or slashed are rejected.
 
 Balance increases due to incoming consolidations are reported with ordinary balance proofs.
@@ -281,13 +281,13 @@ This method is similar to the LIP-33 version. The only difference is that it now
 
 ##### `processPartialWithdrawalProof`
 
-Reports partial withdrawals from CL. A withdrawal is considered partial if:
+Reports partial withdrawals from CL. The withdrawal is proven in its own block, the validator and its balance in a recent block. A withdrawal is considered partial if, in the recent block:
 
-- the validator's `withdrawable_epoch` is ahead of the epoch of the proof slot;
-- `BeaconState.balances[validatorIndex]` at the proof slot is below `MAX_EFFECTIVE_BALANCE`;
+- the validator's `withdrawable_epoch` is ahead of the epoch of the block;
+- `BeaconState.balances[validatorIndex]` is below `MAX_EFFECTIVE_BALANCE`;
 - the validator is not slashed.
 
-Once a partial withdrawal is reported, `keyAllocatedBalance` is updated to the new balance, and `lastBalanceCheckpointSlot` is set to the proof slot.
+Once a partial withdrawal is reported, `keyAllocatedBalance` is updated to that balance, and `lastBalanceCheckpointSlot` is set to the slot of the recent block.
 
 ##### `processHistoricalPartialWithdrawalProof`
 
@@ -389,7 +389,7 @@ A Node Operator can request a bonding ratio decrease or a fee discount decrease,
 
 #### Race condition in `keyAllocatedBalance` updates between top-ups and partial withdrawals
 
-A top-up is recorded immediately but may not be reflected on the consensus layer yet. If an earlier partial withdrawal proof arrives during this window, its checkpoint replaces the tracked balance and temporarily excludes the pending top-up from `keyAllocatedBalance`. A newer proof restores it once the deposit is applied.
+A top-up is recorded immediately but may not be reflected on the consensus layer yet. If a partial withdrawal proof arrives during this window, its checkpoint replaces the tracked balance and temporarily excludes the pending top-up from `keyAllocatedBalance`. A newer proof restores it once the deposit is applied.
 
 The current design accepts a temporary underestimate, which may allow some extra deposits. This is a deliberate choice to avoid a more severe failure. If `lastBalanceCheckpointSlot` advanced immediately on a top-up, the system would reject valid partial withdrawal proofs, since they would appear to come from an old slot. That would lead to an overestimated allocation, which would restrict user deposits without need.
 
