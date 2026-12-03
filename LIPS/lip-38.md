@@ -564,12 +564,12 @@ Four rules apply:
 
 The upgrade sets the following limits.
 
-- **WO.** The PWR `maxLimit` holds **two full reports**: twice the [per-report sanity limit](#oraclereportsanitychecker) (2 × 6,400 ETH), the most two reports made entirely of PWRs can carry; the second report's worth absorbs a delayed or partially processed report. The FWR `maxLimit` holds **one full report**: the [records-per-report cap](#withdrawalsoracle) (200 validators). The restore rates refill 57,600 ETH and 1,800 validators a day, exactly 9 full reports; within one 25-epoch WO frame (9,600 s) they restore 200 intervals, i.e. 6,400 ETH and 200 validators, exactly one full report.
+- **WO.** Each `maxLimit` holds **one full report**: the PWR `maxLimit` equals the [per-report sanity limit](#oraclereportsanitychecker) (6,400 ETH), the most one report made entirely of PWRs can carry, and the FWR `maxLimit` equals the [records-per-report cap](#withdrawalsoracle) (200 validators). The restore rates refill 57,600 ETH and 1,800 validators a day, exactly 9 full reports.
 - **Modules.** Modules trigger **FWRs only**: their `Ejector` paths (`voluntaryEject` and strikes-based ejection) are full-exit only, and PWRs for module validators go through the WO. Their PWR limit is therefore **0**, so the TWG rejects any PWR from a module path. FWR limits are lower for `0x02` modules, whose validators can hold up to 2048 ETH each.
 
 | Consumer (`msg.sender`)            | WC type | PWR `maxLimit`    | PWR restore   | FWR `maxLimit` | FWR restore          |
 |------------------------------------|---------|-------------------|---------------|----------------|----------------------|
-| WO (`TriggerableWithdrawalsBus`)   | mixed   | 12,800 ETH        | 32 ETH / 48 s | 200 validators | 1 validator / 48 s   |
+| WO (`TriggerableWithdrawalsBus`)   | mixed   | 6,400 ETH         | 32 ETH / 48 s | 200 validators | 1 validator / 48 s   |
 | CSM (`Ejector`)                    | `0x01`  | 0 (PWRs disabled) | —             | 400 validators | 1 validator / 192 s  |
 | CSM `0x02` (`Ejector`)             | `0x02`  | 0 (PWRs disabled) | —             | 150 validators | 1 validator / 384 s  |
 | CMv2 (`Ejector`)                   | `0x02`  | 0 (PWRs disabled) | —             | 150 validators | 1 validator / 384 s  |
