@@ -139,18 +139,18 @@ The staking module stores one `PQMaterial` for each key of a node operator, unde
 
 `registerPQMaterial` works in two steps:
 
-1. For each item of `registrations`, in array order, it stores the PQ material of the key and adds a request with the BLS public key from its own storage. It emits `PQMaterialSet` for a first write and `PQMaterialReplaced` for a write over stored PQ material, including a write of the same PQ material.
+1. For each item of `registrations`, in array order, it stores the PQ material of the key and adds a request with the BLS public key from its own storage. It emits `PQMaterialSet` for a first write and `PQMaterialReplaced` for a replacement. If the key already has the same PQ material, the staking module writes nothing and emits no event, and the request is still sent.
 2. It sends the batch to the PQ registration gateway in one call, with all of `msg.value`. As the refund recipient it passes `refundRecipient`, or `msg.sender` if `refundRecipient` is the zero address.
 
 The call is atomic: if a check fails, or if the gateway or the registration contract reverts for one request, the staking module stores nothing, and the caller loses only gas.
-
-When the staking module records the exit or the withdrawal of a key that has PQ material, it deletes the PQ material and emits `PQMaterialRemoved`. This applies to every function of the staking module that records an exit or a withdrawal. The consensus layer removes a registration earlier, when the validator initiates an exit or becomes the source of a consolidation ([consensus-specs feature, `initiate_validator_exit`][cs-validator-exit] and [`initiate_validator_consolidation`][cs-validator-consolidation]).
 
 `registerPQMaterial` does not change the nonce of the staking module, because a registration does not change deposit data. The function works while the staking module is paused.
 
 #### Replacement of stored PQ material
 
-A registration that overwrites stored PQ material with other PQ material is a replacement. A registration of the PQ material that the key already has is not a replacement, although it emits `PQMaterialReplaced`. A replacement opens 7 days after the announcement and closes 3 days later. Both moments are included. One announcement covers all keys of the node operator. Both periods are constants of the implementation.
+A replacement is a registration that changes the PQ material of a key that already has some. It takes two steps. The node operator first announces it by calling `announcePQReplacement` from the owner address, then waits 7 days. After that, `registerPQMaterial` accepts new PQ material for any of the node operator's keys for 3 days. Once this replacement window closes, a replacement needs a new announcement. Sending the same PQ material again is not a replacement and needs no announcement.
+
+The window opens exactly 7 days after the announcement and closes exactly 3 days later, and both moments are inside it. The 7 and 3 days are constants of the implementation.
 
 `announcePQReplacement` reverts unless `msg.sender` is the owner address of the node operator. It stores the time of the announcement and emits `PQReplacementAnnounced`. A new announcement replaces the earlier one and restarts the 7 days. `cancelPQReplacement` reverts unless an announcement exists and `msg.sender` is the owner address or holds `CANCEL_PQ_REPLACEMENT_ROLE`. The committee of the staking module holds this role. The function deletes the announcement and emits `PQReplacementCancelled`. Both functions work while the staking module is paused, and an announcement stays when the owner address changes.
 
@@ -279,8 +279,8 @@ event PQMaterialSet(
     bytes32 vrfData
 );
 
-/// @notice Emitted when a staking module stores PQ material for a key
-///         that already had PQ material. Carries the new PQ material.
+/// @notice Emitted when a staking module replaces the PQ material of a key.
+///         Carries the new PQ material.
 event PQMaterialReplaced(
     uint256 indexed nodeOperatorId,
     uint256 indexed keyIndex,
@@ -288,10 +288,6 @@ event PQMaterialReplaced(
     bytes32 xmssPubkey,
     bytes32 vrfData
 );
-
-/// @notice Emitted when a staking module deletes the PQ material of a key
-///         because the staking module recorded the exit or the withdrawal of the key.
-event PQMaterialRemoved(uint256 indexed nodeOperatorId, uint256 indexed keyIndex);
 
 /// @notice Emitted when the owner address announces a replacement.
 event PQReplacementAnnounced(uint256 indexed nodeOperatorId);
@@ -491,7 +487,6 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 [cs-feature]: https://github.com/ethereum/consensus-specs/tree/070cfc8d5c40a2001a360b8f859269e29b50bada/specs/_features/eip8483
 [cs-validator-request]: https://github.com/ethereum/consensus-specs/blob/070cfc8d5c40a2001a360b8f859269e29b50bada/specs/_features/eip8483/beacon-chain.md#new-process_validator_pq_registration_request
 [cs-validator-exit]: https://github.com/ethereum/consensus-specs/blob/070cfc8d5c40a2001a360b8f859269e29b50bada/specs/_features/eip8483/beacon-chain.md#modified-initiate_validator_exit
-[cs-validator-consolidation]: https://github.com/ethereum/consensus-specs/blob/070cfc8d5c40a2001a360b8f859269e29b50bada/specs/_features/eip8483/beacon-chain.md#modified-initiate_validator_consolidation
 [pq-branch]: https://github.com/ethereum/consensus-specs/tree/ce96e033f01d138c72cf74f4faa1dfb80e84a08c/specs/_features/pq
 [pq-fork-introduction]: https://github.com/ethereum/consensus-specs/blob/ce96e033f01d138c72cf74f4faa1dfb80e84a08c/specs/_features/pq/fork.md#introduction
 [pq-compute-validators]: https://github.com/ethereum/consensus-specs/blob/ce96e033f01d138c72cf74f4faa1dfb80e84a08c/specs/_features/pq/fork.md#new-compute_validators
