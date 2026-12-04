@@ -4,8 +4,7 @@ title: PQ Material Registration for Lido Validators
 status: WIP
 author: Vladimir Gorkavenko (@vgorkavenko)
 discussions-to: TBD
-created: 2026-12-02
-updated: 2026-12-04
+created: 2026-12-04
 ---
 
 # LIP-46. PQ Material Registration for Lido Validators
