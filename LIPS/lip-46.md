@@ -47,51 +47,11 @@ A validator without a registration cannot stay active after the migration fork. 
 
 Registration has two paths, one for each kind of withdrawal address (Figure 1).
 
-```mermaid
----
-title: Figure 1. Registration paths and the checks of each contract
-config:
-  flowchart:
-    wrappingWidth: 320
----
-flowchart TB
-  accTitle: Registration paths and the checks of each contract
-  accDescr: In a staking module, the owner address calls the staking module, which calls the PQ registration gateway, then WithdrawalVault, then the registration contract. In an stVault, the node operator calls StakingVault, which calls the registration contract. Each path is one transaction, and each node lists the checks of its contract. The PQ registration gateway is a new contract, and the other Lido contracts get a new function. Later, outside the transaction and after EIP-8483 activates, the consensus layer accepts or ignores each queued request.
-  subgraph TX["One registration transaction"]
-    subgraph SM["Staking modules"]
-      owner(["Owner address<br/>of a node operator"])
-      module["<b>Staking module</b><br/><i>new function</i><br/><code>registerPQMaterial</code><br/>caller = owner address<br/>keys deposited<br/>not recorded as exited<br/>or withdrawn<br/>module works with 0x02<br/>replacement open, if the<br/>PQ material changes<br/><b>stores the PQ material</b>"]
-      gateway["<b>PQ registration gateway</b><br/><i>new contract</i><br/><code>addPQRegistrationRequests</code><br/>caller holds the role<br/>not paused<br/>msg.value ≥ total fee<br/><b>returns the rest of the ETH<br/>to the refund recipient</b>"]
-      wv["<b>WithdrawalVault</b><br/><i>new function</i><br/><code>addPQRegistrationRequests</code><br/>caller = gateway<br/>msg.value = total fee"]
-    end
-    subgraph SV["stVaults"]
-      no(["Node operator<br/>of the vault"])
-      vault["<b>StakingVault</b><br/><i>new function</i><br/><code>registerPQMaterial</code><br/>caller = node operator<br/>msg.value ≥ total fee<br/><b>returns the rest of the ETH<br/>to the refund recipient</b>"]
-    end
-    rc["<b>Registration contract</b><br/><i>Ethereum, EIP-8483</i><br/>verifies the proof of possession<br/>takes the fee<br/><b>queues the request</b>"]
-  end
-  cl["<b>Consensus layer</b><br/><i>Ethereum, after EIP-8483 activates</i><br/>validator known<br/>source = withdrawal address<br/>0x02 withdrawal credentials<br/>no exit initiated<br/>leanXMSS public key unused<br/><b>accepts or ignores the request</b>"]
-  %% The stVaults edges come first so that Mermaid draws the staking modules on the left.
-  no -- ETH --> vault
-  vault -- fee --> rc
-  owner -- ETH --> module
-  module -- all ETH --> gateway
-  gateway -- total fee --> wv
-  wv -- fee --> rc
-  rc -. "later, from the queue" .-> cl
-  classDef lido fill:#ffffff,stroke:#57606a,color:#1f2328
-  classDef added fill:#dbeafe,stroke:#1a56db,stroke-width:3px,color:#1f2328
-  classDef ethereum fill:#d8dee4,stroke:#57606a,color:#1f2328
-  class owner,module,wv,no,vault lido
-  class gateway added
-  class rc,cl ethereum
-  style SM fill:none,stroke:#8c959f
-  style SV fill:none,stroke:#8c959f
-  linkStyle 6 stroke-width:2px
-  style TX fill:none,stroke:#6e7781,stroke-width:1.5px,stroke-dasharray:6 4
-```
+![Two registration paths. In a staking module, the owner address calls the staking module, which calls the PQ registration gateway, then WithdrawalVault, then the registration contract. In an stVault, the node operator calls StakingVault, which calls the registration contract. Later, the consensus layer accepts or ignores each request.](./assets/lip-46/registration_paths.png)
 
-Blue with a thick border: new contract. Grey: Ethereum. Dashed frame: one transaction. Dotted arrow: later, outside that transaction.
+*Figure 1. Registration paths.*
+
+Blue: new contract. Grey: Ethereum. Each path is one transaction. Dotted arrow: later, outside that transaction.
 
 This LIP uses these terms:
 
@@ -106,40 +66,9 @@ The caller sends the PQ material and a proof of possession for each key, with ET
 
 A successful transaction on either path does not mean that the consensus layer holds the registration. The consensus layer processes queued requests only after EIP-8483 activates. It checks each request at processing time, ignores a request that fails a check, and does not refund the fee ([EIP-8483, "Requests queued before activation"][eip-8483-requests-queued-before-activation] and ["Ignored requests"][eip-8483-ignored-requests]).
 
-```mermaid
----
-config:
-  gantt:
-    useWidth: 900
-    useMaxWidth: false
-    leftPadding: 150
----
-gantt
-  title Figure 2. Before and after EIP-8483 activates
-  accTitle: Before and after EIP-8483 activates
-  accDescr: Before EIP-8483 activates, requests wait in the queue of the registration contract, the fee is fixed, and registration monitoring forecasts the result of each request. After EIP-8483 activates, the consensus layer processes the requests in queue order, the fee depends on demand, and registration monitoring reads the beacon state and forecasts the result of the requests that are still queued.
-  dateFormat HH:mm
-  axisFormat %
-  todayMarker off
-  tickInterval 12month
+![Timeline with three moments: deployment, activation and the migration fork. Before activation, requests wait in the queue of the registration contract, the fee is fixed, and registration monitoring forecasts. After activation, the consensus layer processes the requests, the fee depends on demand, and registration monitoring reads the beacon state and forecasts.](./assets/lip-46/activation_timeline.png)
 
-  section Ethereum
-  The registration contract is deployed : milestone, m0, 00:00, 0m
-  EIP-8483 activates                    : milestone, m1, 10:00, 0m
-  Migration fork                        : milestone, m2, 20:00, 0m
-
-  section Requests
-  wait in the queue of the registration contract    : r1, 00:00, 10h
-  the consensus layer processes them in queue order : r2, after r1, 10h
-
-  section Fee
-  fixed             : f1, 00:00, 10h
-  depends on demand : f2, after f1, 10h
-
-  section Registration monitoring
-  forecast                   : s1, 00:00, 10h
-  beacon state plus forecast for queued requests : s2, after s1, 10h
-```
+*Figure 2. Before and after EIP-8483 activates.*
 
 The Lido contracts in this LIP work the same way in both periods of Figure 2. When EIP-8483 activates, only the fee changes and the consensus layer starts to process the requests.
 
@@ -201,7 +130,7 @@ The staking module stores one `PQMaterial` for each key of a node operator, unde
 
 `registerPQMaterial` reverts unless all of these conditions hold:
 
-- The staking module works with `0x02` withdrawal credentials. This mode exists today and is fixed at initialization.
+- The staking module works with `0x02` withdrawal credentials.
 - `msg.sender` is the owner address of the node operator.
 - `registrations` is not empty, and no key index occurs twice in it.
 - Each key index refers to a deposited key that the staking module has not recorded as exited or withdrawn.
@@ -225,35 +154,9 @@ A registration that overwrites stored PQ material with other PQ material is a re
 
 `announcePQReplacement` reverts unless `msg.sender` is the owner address of the node operator. It stores the time of the announcement and emits `PQReplacementAnnounced`. A new announcement replaces the earlier one and restarts the 7 days. `cancelPQReplacement` reverts unless an announcement exists and `msg.sender` is the owner address or holds `CANCEL_PQ_REPLACEMENT_ROLE`. The committee of the staking module holds this role. The function deletes the announcement and emits `PQReplacementCancelled`. Both functions work while the staking module is paused, and an announcement stays when the owner address changes.
 
-```mermaid
----
-config:
-  gantt:
-    useWidth: 900
-    useMaxWidth: false
-    leftPadding: 150
----
-gantt
-  title Figure 3. Replacement of stored PQ material
-  accTitle: Replacement of stored PQ material
-  accDescr: The owner address announces a replacement. For 7 days the replacement is closed. Then it is open for 3 days. After that a new announcement is needed. From the announcement until the replacement closes, the node operator can exit the validators, and the owner address or the committee of the staking module can cancel the announcement.
-  dateFormat YYYY-MM-DD
-  axisFormat %
-  todayMarker off
-  tickInterval 12month
+![Timeline of a replacement. The owner address announces on day 0. The replacement is closed for 7 days, open for 3 days, and closed again from day 10. Until day 10, the node operator can exit the validators, and the owner address or the committee of the staking module can cancel the announcement.](./assets/lip-46/replacement_timeline.png)
 
-  section Owner address
-  announcePQReplacement : milestone, m0, 2026-01-01, 0d
-
-  section Replacement
-  closed, 7 days : r1, 2026-01-01, 7d
-  open, 3 days                     : active, r2, after r1, 3d
-  closed         : r3, after r2, 4d
-
-  section Reaction
-  the node operator can exit the validators   : x1, 2026-01-01, 10d
-  the owner address or the staking module committee can cancel it : x2, 2026-01-01, 10d
-```
+*Figure 3. Replacement of stored PQ material.*
 
 ### PQ registration gateway
 
@@ -506,7 +409,7 @@ For an stVault, there is no delay, and the node operator address cannot change. 
 
 ### A holder of `ADD_PQ_REGISTRATION_REQUEST_ROLE`
 
-A contract that holds `ADD_PQ_REGISTRATION_REQUEST_ROLE` can send a registration request for any validator whose withdrawal address is `WithdrawalVault`. The request needs only a valid proof of possession for a leanXMSS key that the sender chooses. The role therefore controls the registration of every such validator with `0x02` withdrawal credentials. It has no rate limit and no scope by staking module (see "Why one gateway serves all staking modules" in [Rationale](#rationale)). The DAO grants the role, and only to the staking modules.
+A contract that holds `ADD_PQ_REGISTRATION_REQUEST_ROLE` can send a registration request for any validator whose withdrawal address is `WithdrawalVault`. The request needs only a valid proof of possession for a leanXMSS key that the sender chooses. The role therefore controls the registration of every such validator with `0x02` withdrawal credentials. It has no rate limit and no scope by staking module. The DAO grants the role, and only to the staking modules.
 
 A wrong registration is public and has no effect before the migration fork. The DAO can revoke the role, and the pauser committee can pause the gateway. The gateway cannot write to the storage of a staking module: only the staking module writes its PQ material, and only for the owner address of the node operator.
 
