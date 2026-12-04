@@ -287,7 +287,7 @@ Reports partial withdrawals from CL. The withdrawal is proven in its own block, 
 - `BeaconState.balances[validatorIndex]` is below `MAX_EFFECTIVE_BALANCE`;
 - the validator is not slashed.
 
-Once a partial withdrawal is reported, `keyAllocatedBalance` is updated to that balance, and `lastBalanceCheckpointSlot` is set to the slot of the recent block.
+Once a partial withdrawal is reported, `keyAllocatedBalance` is updated to the validator balance as of the resent slot used, and `lastBalanceCheckpointSlot` is set to the slot of the recent slot.
 
 ##### `processHistoricalPartialWithdrawalProof`
 
