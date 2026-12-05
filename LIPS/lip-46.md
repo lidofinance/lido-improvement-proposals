@@ -10,7 +10,7 @@ created: 2026-12-04
 # LIP-46. PQ Material Registration for Lido Validators
 
 > [!WARNING]
-> **This LIP is a work in progress.** None of the Ethereum specifications it builds on is final yet. [Links](#links) gives their current state and versions, and [Open Questions](#open-questions) lists what is still undecided.
+> **This LIP is a work in progress.** None of the Ethereum specifications it builds on is final yet. [Links](#links) gives their current state and versions.
 
 ## Simple Summary
 
@@ -20,7 +20,7 @@ This proposal lets node operators register PQ material for the Lido validators t
 
 **Scope.** This LIP changes these parts of the protocol:
 
-- The staking modules with `0x02` withdrawal credentials get a registration function, storage for the registered PQ material and a delay for replacing it.
+- The staking modules with `0x02` withdrawal credentials get a registration function and storage for the registered PQ material.
 - A new PQ registration gateway passes these staking modules' requests to `WithdrawalVault`.
 - `WithdrawalVault` and `StakingVault` get a function that sends registration requests.
 - `LidoLocator` gets the address of the gateway.
@@ -74,11 +74,11 @@ The Lido contracts in this LIP work the same way in both periods of Figure 2. Wh
 
 Before activation, the registration contract charges a fixed fee. After activation, the fee rises when a block holds more requests than a target number, even within that block, and falls when later blocks hold fewer ([sys-asm#60, `main.eas`][sys-asm-main]).
 
-A registration has no effect on the validator until the migration fork. Apart from the replacement check in `registerPQMaterial`, no Lido contract acts on the stored PQ material, and `getSigningKeys` keeps returning BLS public keys.
+A registration has no effect on the validator until the migration fork. No Lido contract acts on the stored PQ material, and `getSigningKeys` keeps returning BLS public keys.
 
 ### Staking modules: registration and PQ material storage
 
-Of the staking modules, this LIP changes only those that work with `0x02` withdrawal credentials. They share the `BaseModule` code ([LIP-33][lip-33]), to which [LIP-42][lip-42] adds a record of each key's exit. This LIP adds four functions, one role, and storage for PQ material and announcements.
+Of the staking modules, this LIP changes only those that work with `0x02` withdrawal credentials. They share the `BaseModule` code ([LIP-33][lip-33]), to which [LIP-42][lip-42] adds a record of each key's exit. This LIP adds two functions and storage for PQ material.
 
 ```solidity
 struct PQMaterial {
@@ -114,16 +114,6 @@ function getPQMaterial(
     uint256 startIndex,
     uint256 keysCount
 ) external view returns (PQMaterial[] memory);
-
-/// @notice Announces that a node operator is going to replace stored PQ material.
-///         After 7 days, `registerPQMaterial` accepts the replacement for 3 days.
-/// @param nodeOperatorId ID of the node operator
-function announcePQReplacement(uint256 nodeOperatorId) external;
-
-/// @notice Cancels the announcement of a node operator. The caller is the owner address
-///         or a holder of `CANCEL_PQ_REPLACEMENT_ROLE`.
-/// @param nodeOperatorId ID of the node operator
-function cancelPQReplacement(uint256 nodeOperatorId) external;
 ```
 
 The staking module stores one `PQMaterial` per key, under the key's index. It stores both fields or nothing.
@@ -135,32 +125,15 @@ The staking module stores one `PQMaterial` per key, under the key's index. It st
 - `registrations` is not empty and contains no key index twice.
 - Each key index refers to a deposited key that the staking module has not recorded as exited or withdrawn.
 - No `xmssPubkey` and no `vrfData` is zero.
-- If the call replaces the PQ material of a key, the node operator announced the replacement 7 to 10 days earlier (see [Replacement of stored PQ material](#replacement-of-stored-pq-material)).
 
 The call then does two things:
 
-1. For each item of `registrations`, in array order, it stores the key's PQ material and builds a request with the BLS public key from its own storage. It emits `PQMaterialSet` if the key had no PQ material, and `PQMaterialReplaced` for a replacement. If the key already has the same PQ material, the staking module writes nothing and emits no event, and the request is still sent.
+1. For each item of `registrations`, in array order, it stores the key's PQ material and builds a request with the BLS public key from its own storage. It emits `PQMaterialSet` if the key had no PQ material, and `PQMaterialReplaced` if it had different PQ material. If the key already has the same PQ material, the staking module writes nothing and emits no event, and the request is still sent.
 2. It sends the batch to the PQ registration gateway in one call, with all of `msg.value`. The refund goes to `refundRecipient`, or to `msg.sender` if `refundRecipient` is the zero address.
 
 The call is atomic. If a check fails, or if the gateway or the registration contract reverts for any request, the staking module stores nothing and the caller loses only gas.
 
 `registerPQMaterial` does not change the staking module's nonce, because a registration does not change deposit data. It also works while the staking module is paused.
-
-#### Replacement of stored PQ material
-
-A replacement is a registration that changes the PQ material of a key that already has some. It takes two steps. The node operator first announces it by calling `announcePQReplacement` from the owner address, then waits 7 days. After that, `registerPQMaterial` accepts new PQ material for any of the node operator's keys for 3 days. Once this replacement window closes, a replacement needs a new announcement. Sending the same PQ material again is not a replacement and needs no announcement.
-
-The window opens exactly 7 days after the announcement and closes exactly 3 days later, and both moments are inside it. The 7 and 3 days are constants of the implementation.
-
-Only the node operator's owner address can call `announcePQReplacement`. The function records the time and emits `PQReplacementAnnounced`. Calling it again replaces the earlier announcement and restarts the 7 days.
-
-`cancelPQReplacement` removes an announcement and emits `PQReplacementCancelled`. It reverts if there is no announcement. The node operator can call it from the owner address, and so can the staking module's committee, which holds `CANCEL_PQ_REPLACEMENT_ROLE`.
-
-Both functions work while the staking module is paused. Changing the owner address does not cancel an announcement.
-
-![Timeline of a replacement. The node operator announces it on day 0. The replacement is closed for 7 days, open for 3 days, and closed again from day 10. Until day 10, the node operator can exit the validators, and the owner address or the staking module's committee can cancel the announcement.](./assets/lip-46/replacement_timeline.png)
-
-*Figure 3. Replacement of stored PQ material.*
 
 ### PQ registration gateway
 
@@ -292,12 +265,6 @@ event PQMaterialReplaced(
     bytes32 xmssPubkey,
     bytes32 vrfData
 );
-
-/// @notice Emitted when a node operator announces a replacement.
-event PQReplacementAnnounced(uint256 indexed nodeOperatorId);
-
-/// @notice Emitted when an announcement is cancelled.
-event PQReplacementCancelled(uint256 indexed nodeOperatorId);
 ```
 
 `PQMaterialSet` and `PQMaterialReplaced` carry the validator's BLS public key as `pubkey`, so a reader can match them with the request event and the registration contract's log.
@@ -308,17 +275,16 @@ A new implementation of `LidoLocator` adds the address of the PQ registration ga
 
 The DAO registers the gateway in `CircuitBreaker` ([LIP-34][lip-34]) with the same pauser committee as `TriggerableWithdrawalsGateway`.
 
-### Roles
+### Roles of the PQ registration gateway
 
-The gateway's pause and resume roles have the same holders as those of `TriggerableWithdrawalsGateway` ([LIP-30][lip-30], [LIP-34][lip-34]).
+The pause and resume roles have the same holders as those of `TriggerableWithdrawalsGateway` ([LIP-30][lip-30], [LIP-34][lip-34]).
 
-| Role | Contract | Holder | Allows |
-|---|---|---|---|
-| `DEFAULT_ADMIN_ROLE` | PQ registration gateway | Aragon Agent | Grant and revoke the other roles of the gateway |
-| `ADD_PQ_REGISTRATION_REQUEST_ROLE` | PQ registration gateway | Each staking module with `0x02` withdrawal credentials | Call `addPQRegistrationRequests` |
-| `PAUSE_ROLE` | PQ registration gateway | `CircuitBreaker`, Reseal Manager of Dual Governance | Pause the gateway |
-| `RESUME_ROLE` | PQ registration gateway | Reseal Manager of Dual Governance | Resume the gateway |
-| `CANCEL_PQ_REPLACEMENT_ROLE` | Each staking module with `0x02` withdrawal credentials | Committee of the staking module | Call `cancelPQReplacement` for any node operator |
+| Role | Holder | Allows |
+|---|---|---|
+| `DEFAULT_ADMIN_ROLE` | Aragon Agent | Grant and revoke the other roles |
+| `ADD_PQ_REGISTRATION_REQUEST_ROLE` | Each staking module with `0x02` withdrawal credentials | Call `addPQRegistrationRequests` |
+| `PAUSE_ROLE` | `CircuitBreaker`, Reseal Manager of Dual Governance | Pause the gateway |
+| `RESUME_ROLE` | Reseal Manager of Dual Governance | Resume the gateway |
 
 ### Off-chain components
 
@@ -330,7 +296,7 @@ The contracts in this LIP never learn whether the consensus layer accepted a req
 
 Registration monitoring forecasts whether the consensus layer will accept each queued request ([consensus-specs feature, `process_validator_pq_registration_request`][cs-validator-request]). After activation, it also reads the registrations from the beacon state. It lists every validator that has neither a registration nor a queued request.
 
-For a staking module's validator, registration monitoring compares the PQ material stored in the staking module with the forecast or with the beacon state. It reports every difference, every ignored request, every change of stored PQ material and every announced replacement. It should also report malformed PQ material, and any leanXMSS public key or BLS public key that appears more than once among Lido validators.
+For a staking module's validator, registration monitoring compares the PQ material stored in the staking module with the forecast or with the beacon state. It reports every difference, every ignored request and every change of stored PQ material. It should also report malformed PQ material, and any leanXMSS public key or BLS public key that appears more than once among Lido validators.
 
 #### Operator interfaces
 
@@ -343,8 +309,7 @@ Before an interface sends the call, it should run the same checks as the contrac
 - The PQ material and the proof of possession are public. They appear in the calldata and in the Lido events, and the PQ material also appears in the registration contract's log. The PQ material must not contain secret key material ([EIP-8483, "Public PQ material"][eip-8483-public-pq-material]).
 - A node operator should send more ETH than the expected total fee, because the fee can change before the transaction is included. Whatever is left goes back to the refund recipient.
 - A node operator should use a leanXMSS key for one validator on one chain only. Every proof of possession is signed with the same leaf of the key, and a leaf must sign only once.
-- To replace a validator's PQ material in a staking module, the node operator first calls `announcePQReplacement` from the owner address and waits 7 days. The new PQ material needs a new leanXMSS key, even if only the VRF data changes. The consensus layer ignores a request whose leanXMSS public key is already in a registration, including the same validator's own registration.
-- A node operator should watch for replacement announcements that it did not make. Such an announcement is a sign that the owner address has been stolen.
+- To replace a validator's PQ material, the node operator registers again with a new leanXMSS key. The consensus layer ignores a request whose leanXMSS public key is already in a registration, including the same validator's own registration.
 
 ### Upgradability
 
@@ -354,11 +319,11 @@ The DAO controls every upgrade in this LIP.
 |---|---|---|
 | PQ registration gateway | New contract | Not upgradable, no proxy |
 | `WithdrawalVault` | New implementation with the entry point and the gateway address. A new `finalizeUpgrade_vN` function raises its contract version by one | `WithdrawalsManagerProxy`, existing |
-| Staking modules with `0x02` withdrawal credentials | New implementations with the four functions, the role and the storage of this LIP | `OssifiableProxy`, existing |
+| Staking modules with `0x02` withdrawal credentials | New implementations with `registerPQMaterial`, `getPQMaterial` and the storage of PQ material | `OssifiableProxy`, existing |
 | `StakingVault` | New implementation with `registerPQMaterial` | `PinnedBeaconProxy` behind one beacon. One beacon upgrade changes all `StakingVault` contracts that are not ossified |
 | `LidoLocator` | New implementation with the gateway address | `OssifiableProxy`, existing |
 
-The upgrades do not change any existing storage layout. The staking modules get new storage for the PQ material and the announcements. `WithdrawalVault` gets one immutable value and no new storage.
+The upgrades do not change any existing storage layout. The staking modules get new storage for the PQ material. `WithdrawalVault` gets one immutable value and no new storage.
 
 **A new gateway.** `WithdrawalVault` keeps the gateway address as an immutable value. So replacing the gateway takes a new implementation of `WithdrawalVault`, a new implementation of `LidoLocator` with the new address, and role grants for the new gateway.
 
@@ -377,8 +342,6 @@ The upgrades do not change any existing storage layout. The staking modules get 
 **Why the node operator of an stVault registers, and nothing is stored.** The node operator holds the validator keys, and letting the vault owner register would take changes in `VaultHub` and a new `Dashboard`. `StakingVault` stores nothing because every one of its functions that acts on a validator gets the public key from the caller. As a result, stVault requests exist only in logs (see [Known Issues](#known-issues)).
 
 **Why the request event carries the proof of possession.** The migration fork changes how every validator signs, and nobody knows yet what the registration data will be needed for later. So Lido logs each request in full, as `WithdrawalVault` does for its other requests. Neither the registration contract nor the staking module keeps the proof, which makes the event its only source besides the calldata. An interface can take the proof from the event to repeat a registration, and anyone can check every Lido registration again, for example after a fault is found in the proof check. The cost is 2,516 bytes of log data per key.
-
-**Why a replacement has a delay.** Without a delay, a thief who holds the owner address could replace the PQ material in the last blocks before the migration fork, when nobody can react. With the delay, the announcement is on chain for 7 days before a replacement is possible. In that time the node operator can exit the validators, or the staking module's committee can cancel the announcement. The replacement window is only 3 days long because a thief can also use an announcement that the node operator made earlier. An honest correction of stored PQ material also takes at least 7 days (see [Failure Modes](#failure-modes)).
 
 ## Security Considerations
 
@@ -401,11 +364,9 @@ Copying a request from the calldata does not help a third party. The consensus l
 
 A thief who holds a node operator's owner address can register their own PQ material for that node operator's validators. After the migration fork, the thief signs for those validators and can get them slashed, but cannot withdraw the stake.
 
-Replacing stored PQ material takes a public announcement and a 7-day delay. That gives the node operator time to exit the validators, which does not need the owner address: a voluntary exit needs only the validator key, and it removes the registration ([consensus-specs feature, `initiate_validator_exit`][cs-validator-exit]). The staking module's committee can also cancel the announcement, but it cannot write PQ material, and the thief can announce again.
+Before the migration fork, the node operator can register again or exit the validators. In the last blocks before the fork there is no time for that. EIP-8483 lets the migration fork ignore late requests, but no such point is defined ([EIP-8483, "Overwriting before the migration fork"][eip-8483-overwriting-before-the-migration-fork]).
 
-The announcement rule does not cover two cases. A key with no PQ material yet needs no announcement, so a thief can register it immediately, even in the last blocks before the migration fork. EIP-8483 lets the migration fork ignore late requests, but no such point is defined ([EIP-8483, "Overwriting before the migration fork"][eip-8483-overwriting-before-the-migration-fork]). And if the node operator has announced a replacement, the thief can use the same replacement window. The node operator can close the window early by cancelling the announcement.
-
-stVaults have no delay, and a vault's node operator address cannot be changed. If it is stolen, the vault owner can exit the validators before the migration fork.
+A vault's node operator address cannot be changed. If it is stolen, the vault owner can exit the validators before the migration fork.
 
 ### A holder of `ADD_PQ_REGISTRATION_REQUEST_ROLE`
 
@@ -421,7 +382,7 @@ The refund is a call to the refund recipient. It is the last thing the gateway d
 
 ### Unchecked VRF data
 
-A validator with wrong VRF data cannot propose a valid block after the migration fork, and by then it cannot change the VRF data. The migration fork uses the second 32 bytes of the PQ material as the VRF root ([consensus-specs `pq` branch, `compute_validators`][pq-compute-validators]). No contract checks these bytes, except that a staking module rejects a zero value, and the proof of possession does not cover them. Whether to check them is an [open question](#open-questions).
+No contract checks the second 32 bytes of the PQ material, except that a staking module rejects a zero value. The proof of possession does not cover them.
 
 ### Denial of service
 
@@ -432,7 +393,7 @@ A third party can interfere with a registration in two ways:
 
 ## Failure Modes
 
-**The stored PQ material differs from the consensus layer.** Either the consensus layer ignored the request, or the staking module holds wrong PQ material. Nothing changes for the validator before the migration fork, and registration monitoring reports the difference. If the stored PQ material is correct, the node operator sends it again, with no announcement. If it is wrong, the node operator announces a replacement and registers the correct PQ material 7 days later.
+**The stored PQ material differs from the consensus layer.** Either the consensus layer ignored the request, or the staking module holds wrong PQ material. Nothing changes for the validator before the migration fork, and registration monitoring reports the difference. If the stored PQ material is correct, the node operator sends it again. If it is wrong, the node operator registers the correct PQ material.
 
 A request is ignored, for example, when the consensus layer processes it before it adds the validator of a new deposit. The same request, with the same proof of possession, is valid later.
 
@@ -443,19 +404,11 @@ A request is ignored, for example, when the consensus layer processes it before 
 ## Known Issues
 
 - **Validators with `0x01` withdrawal credentials cannot register.** They exit at the migration fork. Before that, their stake can move to a validator with `0x02` withdrawal credentials, and that validator can register.
-- **No notice to the node operator.** A node operator can miss an ignored request. It can also miss an announcement or a registration that somebody else made.
+- **No notice to the node operator.** A node operator can miss an ignored request. It can also miss a registration that somebody else made.
 - **No Lido contract stores the requests of stVaults.** They exist only in the calldata, in the request events and in the registration contract's log.
 - **Ossified vaults.** An ossified `StakingVault` contract keeps the implementation it had when it was ossified. If that implementation has no `registerPQMaterial`, the node operator cannot register, the vault's validators exit at the migration fork, and their balance returns to the vault. An ossified `StakingVault` contract cannot be connected to `VaultHub`.
 - **An owner address that cannot make calls.** If the reward address is a contract that cannot make arbitrary calls, and extended manager permissions are off, the node operator cannot register. The same node operator cannot call `voluntaryEject` today.
 - **A late request is lost.** The consensus layer never processes a request that is still queued at the migration fork. This includes a request from the last execution block before it.
-- **A correction needs 7 days.** A node operator who finds wrong PQ material less than 7 days before the migration fork cannot replace it, unless a replacement is already announced.
-
-## Open Questions
-
-> [!NOTE]
-> This section is temporary: it is removed before the status of the LIP changes.
-
-- **Check of the VRF data.** TBD. What the check is and where it runs depend on what key generation tooling exports. The content of the registration call and the check in the operator interfaces depend on this decision.
 
 ## Links
 
@@ -490,10 +443,8 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 [eip-8483-system-call]: https://github.com/ethereum/EIPs/blob/edba685d7f9a99910c0b5bb5d8c99ffd58e9f56d/EIPS/eip-8483.md#system-call
 [cs-feature]: https://github.com/ethereum/consensus-specs/tree/070cfc8d5c40a2001a360b8f859269e29b50bada/specs/_features/eip8483
 [cs-validator-request]: https://github.com/ethereum/consensus-specs/blob/070cfc8d5c40a2001a360b8f859269e29b50bada/specs/_features/eip8483/beacon-chain.md#new-process_validator_pq_registration_request
-[cs-validator-exit]: https://github.com/ethereum/consensus-specs/blob/070cfc8d5c40a2001a360b8f859269e29b50bada/specs/_features/eip8483/beacon-chain.md#modified-initiate_validator_exit
 [pq-branch]: https://github.com/ethereum/consensus-specs/tree/ce96e033f01d138c72cf74f4faa1dfb80e84a08c/specs/_features/pq
 [pq-fork-introduction]: https://github.com/ethereum/consensus-specs/blob/ce96e033f01d138c72cf74f4faa1dfb80e84a08c/specs/_features/pq/fork.md#introduction
-[pq-compute-validators]: https://github.com/ethereum/consensus-specs/blob/ce96e033f01d138c72cf74f4faa1dfb80e84a08c/specs/_features/pq/fork.md#new-compute_validators
 [pq-withdrawability-delay]: https://github.com/ethereum/consensus-specs/blob/ce96e033f01d138c72cf74f4faa1dfb80e84a08c/specs/_features/pq/beacon-chain.md#time-parameters-1
 [pq-withdrawal-request]: https://github.com/ethereum/consensus-specs/blob/ce96e033f01d138c72cf74f4faa1dfb80e84a08c/specs/_features/pq/beacon-chain.md#modified-process_withdrawal_request
 [sys-asm-main]: https://github.com/ethereum/sys-asm/blob/8613ef5bd861c9a93773372be1e2b500fe3505bb/src/pq_validator_registrations/main.eas
