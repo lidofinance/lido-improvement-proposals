@@ -33,7 +33,7 @@ This LIP changes only what its Specification describes. Every other part of the 
 
 EIP-8483 adds an execution layer request that lets a validator's withdrawal address (the execution address in its withdrawal credentials) commit 64 bytes of PQ material for that validator. The first 32 bytes are a public key of the lean eXtended Merkle Signature Scheme (leanXMSS). EIP-8483 gives the other 32 bytes no meaning, but says they are intended for verifiable random function (VRF) data. The consensus layer keeps one entry of PQ material per validator, and a later request overwrites it. How the PQ material is used is left to a later fork, which EIP-8483 calls the migration fork ([EIP-8483, Abstract][eip-8483-abstract] and ["Replacing instead of dropping existing registrations"][eip-8483-replacing]).
 
-The consensus layer authorizes a registration by where it comes from: it accepts a request only if the source address is the validator's withdrawal address ([EIP-8483, "Authorization by source address"][eip-8483-authorization-by-source-address]). There are four more conditions: the consensus layer knows the validator, the validator has compounding (`0x02`) withdrawal credentials, it has not initiated an exit, and no current registration holds the same leanXMSS public key ([consensus-specs feature, `process_validator_pq_registration_request`][cs-validator-request]).
+The consensus layer authorizes a registration by where it comes from: it accepts a request only if the source address is the validator's withdrawal address ([EIP-8483, "Authorization by source address"][eip-8483-authorization-by-source-address]). There are four more conditions: the consensus layer knows the validator, the validator has compounding (`0x02`) withdrawal credentials, it has not initiated an exit, and no current registration holds the same leanXMSS public key ([consensus-specs, `process_validator_pq_registration_request`][cs-validator-request]).
 
 For a validator of a Lido staking module, the withdrawal address is `WithdrawalVault`. For a validator of an stVault, it is the `StakingVault` contract. Neither contract can send an EIP-8483 request today, so no Lido validator can register PQ material, whatever its node operator does.
 
@@ -89,7 +89,7 @@ struct PQMaterial {
 struct PQRegistration {
     uint256 keyIndex;     // index of the key in the key list of the node operator
     PQMaterial pqMaterial;
-    bytes proof;          // leanXMSS proof of possession, 2,404 bytes
+    bytes proof;          // leanXMSS proof of possession, 1,556 bytes
 }
 
 /// @notice Stores PQ material for deposited keys of a node operator
@@ -144,7 +144,7 @@ The PQ registration gateway is a new contract in Lido core. One gateway serves a
 ///         through `WithdrawalVault`.
 /// @param pubkeys BLS public keys, 48 bytes each
 /// @param pqData PQ material, 64 bytes each
-/// @param proofs Proofs of possession, 2,404 bytes each
+/// @param proofs Proofs of possession, 1,556 bytes each
 /// @param refundRecipient Receiver of the unspent ETH. Zero address: `msg.sender`
 function addPQRegistrationRequests(
     bytes[] calldata pubkeys,
@@ -178,7 +178,7 @@ address public immutable PQ_REGISTRATION_GATEWAY;
 /// @notice Sends PQ registration requests to the registration contract.
 /// @param pubkeys BLS public keys, 48 bytes each
 /// @param pqData PQ material, 64 bytes each
-/// @param proofs Proofs of possession, 2,404 bytes each
+/// @param proofs Proofs of possession, 1,556 bytes each
 function addPQRegistrationRequests(
     bytes[] calldata pubkeys,
     bytes[] calldata pqData,
@@ -197,7 +197,7 @@ Only `PQ_REGISTRATION_GATEWAY` can call `addPQRegistrationRequests`. The functio
 
 - **Address.** The library keeps the registration contract's address as a constant. EIP-8483 has not assigned the address yet.
 - **Fee.** The library reads the fee by calling the registration contract with empty calldata. The read reverts if the call fails or does not return exactly 32 bytes.
-- **Lengths.** The library checks that every BLS public key is 48 bytes, every PQ material is 64 bytes and every proof of possession is 2,404 bytes. It also checks that the three arrays have the same length and are not empty.
+- **Lengths.** The library checks that every BLS public key is 48 bytes, every PQ material is 64 bytes and every proof of possession is 1,556 bytes. It also checks that the three arrays have the same length and are not empty.
 - **Requests.** The calling contract passes the fee for one request. For each request, the library calls the registration contract with that fee. The calldata is the BLS public key, the PQ material and the proof of possession, in this order. If a call fails, the library reverts with the calldata of the failed request.
 
 A registration call reverts as long as the registration contract has no code at its address, because the fee read fails. It also reverts while the registration contract's queue is disabled, a state that EIP-8483 reserves for the migration fork ([EIP-8483, "System call"][eip-8483-system-call]).
@@ -213,7 +213,7 @@ Each `StakingVault` contract is the withdrawal address of its own validators, so
 ///         to the registration contract.
 /// @param pubkeys BLS public keys, 48 bytes each
 /// @param pqData PQ material, 64 bytes each
-/// @param proofs Proofs of possession, 2,404 bytes each
+/// @param proofs Proofs of possession, 1,556 bytes each
 /// @param refundRecipient Receiver of the unspent ETH. Zero address: `msg.sender`
 function registerPQMaterial(
     bytes[] calldata pubkeys,
@@ -240,7 +240,7 @@ Registration produces a request event on both paths, and storage events in a sta
 ///         that it sends to the registration contract.
 /// @param pubkey BLS public key of the validator (indexed: the topic is its hash)
 /// @param request Exact calldata for the registration contract: the BLS public key,
-///        the PQ material and the proof of possession, 2,516 bytes in total
+///        the PQ material and the proof of possession, 1,668 bytes in total
 event PQRegistrationRequestAdded(bytes indexed pubkey, bytes request);
 ```
 
@@ -294,7 +294,7 @@ The off-chain parts cover the consensus layer's checks, which the contracts in t
 
 The contracts in this LIP never learn whether the consensus layer accepted a request. So Lido needs registration monitoring for the validators of its staking modules and of the stVaults connected to `VaultHub`.
 
-Registration monitoring forecasts whether the consensus layer will accept each queued request ([consensus-specs feature, `process_validator_pq_registration_request`][cs-validator-request]). After activation, it also reads the registrations from the beacon state. It lists every validator that has neither a registration nor a queued request.
+Registration monitoring forecasts whether the consensus layer will accept each queued request ([consensus-specs, `process_validator_pq_registration_request`][cs-validator-request]). After activation, it also reads the registrations from the beacon state. It lists every validator that has neither a registration nor a queued request.
 
 For a staking module's validator, registration monitoring compares the PQ material stored in the staking module with the forecast or with the beacon state. It reports every difference, every ignored request and every change of stored PQ material. It should also report malformed PQ material, and any leanXMSS public key or BLS public key that appears more than once among Lido validators.
 
@@ -341,7 +341,7 @@ The upgrades do not change any existing storage layout. The staking modules get 
 
 **Why the node operator of an stVault registers, and nothing is stored.** The node operator holds the validator keys, and letting the vault owner register would take changes in `VaultHub` and a new `Dashboard`. `StakingVault` stores nothing because every one of its functions that acts on a validator gets the public key from the caller. As a result, stVault requests exist only in logs (see [Known Issues](#known-issues)).
 
-**Why the request event carries the proof of possession.** The migration fork changes how every validator signs, and nobody knows yet what the registration data will be needed for later. So Lido logs each request in full, as `WithdrawalVault` does for its other requests. Neither the registration contract nor the staking module keeps the proof, which makes the event its only source besides the calldata. An interface can take the proof from the event to repeat a registration, and anyone can check every Lido registration again, for example after a fault is found in the proof check. The cost is 2,516 bytes of log data per key.
+**Why the request event carries the proof of possession.** The migration fork changes how every validator signs, and nobody knows yet what the registration data will be needed for later. So Lido logs each request in full, as `WithdrawalVault` does for its other requests. Neither the registration contract nor the staking module keeps the proof, which makes the event its only source besides the calldata. An interface can take the proof from the event to repeat a registration, and anyone can check every Lido registration again, for example after a fault is found in the proof check. The cost is 1,668 bytes of log data per key.
 
 ## Security Considerations
 
@@ -349,7 +349,7 @@ The upgrades do not change any existing storage layout. The staking modules get 
 
 A registration is secure only if four assumptions hold:
 
-- The consensus layer accepts a request only if its source address is the validator's withdrawal address ([consensus-specs feature, `process_validator_pq_registration_request`][cs-validator-request]).
+- The consensus layer accepts a request only if its source address is the validator's withdrawal address ([consensus-specs, `process_validator_pq_registration_request`][cs-validator-request]).
 - The registration contract verifies the proof of possession and records its caller as the source address.
 - A staking module that holds `ADD_PQ_REGISTRATION_REQUEST_ROLE` takes each BLS public key from its own storage.
 - No two deposited keys have the same BLS public key. If two did, each of the two node operators could register PQ material for the same validator.
@@ -415,8 +415,8 @@ A request is ignored, for example, when the consensus layer processes it before 
 **Normative.** An implementation of this LIP needs these documents.
 
 - [EIP-8483: Post-Quantum Material Registration][eip-8483] (Draft, at `edba685d`)
-- [consensus-specs, `specs/_features/eip8483`][cs-feature] (work-in-progress feature without an activation epoch, at `070cfc8d`)
-- [sys-asm#60: registration contracts][sys-asm-main] (open pull request, at `8613ef5b`)
+- [consensus-specs, `specs/heze`][cs-heze] (unstable specification without a fork epoch, at `02c6914d`)
+- [sys-asm#60: registration contracts][sys-asm-main] (open pull request, at `f4508ff3`)
 - [LIP-33: Community Staking Module v3 and Curated Module v2][lip-33]
 - [LIP-34: CircuitBreaker — Programmable panic layer][lip-34]
 - [LIP-42: Curated Module v2 Phase 2. ValMart][lip-42]
@@ -441,13 +441,13 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 [eip-8483-public-pq-material]: https://github.com/ethereum/EIPs/blob/edba685d7f9a99910c0b5bb5d8c99ffd58e9f56d/EIPS/eip-8483.md#public-pq-material
 [eip-8483-requests-queued-before-activation]: https://github.com/ethereum/EIPs/blob/edba685d7f9a99910c0b5bb5d8c99ffd58e9f56d/EIPS/eip-8483.md#requests-queued-before-activation
 [eip-8483-system-call]: https://github.com/ethereum/EIPs/blob/edba685d7f9a99910c0b5bb5d8c99ffd58e9f56d/EIPS/eip-8483.md#system-call
-[cs-feature]: https://github.com/ethereum/consensus-specs/tree/070cfc8d5c40a2001a360b8f859269e29b50bada/specs/_features/eip8483
-[cs-validator-request]: https://github.com/ethereum/consensus-specs/blob/070cfc8d5c40a2001a360b8f859269e29b50bada/specs/_features/eip8483/beacon-chain.md#new-process_validator_pq_registration_request
+[cs-heze]: https://github.com/ethereum/consensus-specs/tree/02c6914d339734be9aacc6c1cb627970b27c4cd4/specs/heze
+[cs-validator-request]: https://github.com/ethereum/consensus-specs/blob/02c6914d339734be9aacc6c1cb627970b27c4cd4/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request
 [pq-branch]: https://github.com/ethereum/consensus-specs/tree/ce96e033f01d138c72cf74f4faa1dfb80e84a08c/specs/_features/pq
 [pq-fork-introduction]: https://github.com/ethereum/consensus-specs/blob/ce96e033f01d138c72cf74f4faa1dfb80e84a08c/specs/_features/pq/fork.md#introduction
 [pq-withdrawability-delay]: https://github.com/ethereum/consensus-specs/blob/ce96e033f01d138c72cf74f4faa1dfb80e84a08c/specs/_features/pq/beacon-chain.md#time-parameters-1
 [pq-withdrawal-request]: https://github.com/ethereum/consensus-specs/blob/ce96e033f01d138c72cf74f4faa1dfb80e84a08c/specs/_features/pq/beacon-chain.md#modified-process_withdrawal_request
-[sys-asm-main]: https://github.com/ethereum/sys-asm/blob/8613ef5bd861c9a93773372be1e2b500fe3505bb/src/pq_validator_registrations/main.eas
+[sys-asm-main]: https://github.com/ethereum/sys-asm/blob/f4508ff3d0d8e70f080691fc65e96ed31c8b7b18/src/pq_validator_registrations/main.eas
 
 [lip-30]: ./lip-30.md
 [lip-33]: ./lip-33.md
