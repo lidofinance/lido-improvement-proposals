@@ -23,7 +23,6 @@ This proposal lets node operators register PQ material for their validators. Onl
 - Each staking module with `0x02` withdrawal credentials gets a PQ registration adapter, a new contract that takes its node operators' registrations.
 - A new PQ registration gateway passes the adapters' requests to `WithdrawalVault`.
 - `WithdrawalVault` gets a function that sends registration requests.
-- `LidoLocator` gets the address of the gateway.
 - The staking modules' interface gets a registration flow.
 - Lido gets registration monitoring, which tracks the registrations of these validators.
 
@@ -79,7 +78,7 @@ A registration has no effect on the validator until the migration fork.
 
 ### PQ registration adapter
 
-Each staking module with `0x02` withdrawal credentials gets its own PQ registration adapter. It keeps the staking module's address as an immutable value and reads node operators and keys through the `BaseModule` interface ([LIP-33][lip-33]), to which [LIP-42][lip-42] adds a record of each key's exit. The DAO grants `ADD_PQ_REGISTRATION_REQUEST_ROLE` only to adapters of staking modules with `0x02` withdrawal credentials.
+Each staking module with `0x02` withdrawal credentials gets its own PQ registration adapter. It keeps the staking module's address as an immutable value and reads node operators and keys through the `BaseModule` interface ([LIP-33][lip-33]), to which [LIP-42][lip-42] adds a record of each key's exit. It reads the gateway's address from `WithdrawalVault`, which it finds through `LidoLocator`. The DAO grants `ADD_PQ_REGISTRATION_REQUEST_ROLE` only to adapters of staking modules with `0x02` withdrawal credentials.
 
 ```solidity
 struct PQMaterial {
@@ -233,9 +232,7 @@ event PQRegistrationRequestAdded(bytes indexed pubkey, bytes request);
 
 The event is in the ABI of `WithdrawalVault`.
 
-### LidoLocator and CircuitBreaker
-
-A new implementation of `LidoLocator` adds the address of the PQ registration gateway, with the getter `pqRegistrationGateway()`. The adapters read the address from there. `WithdrawalVault` keeps it as an immutable value.
+### CircuitBreaker
 
 The DAO registers the gateway in `CircuitBreaker` ([LIP-34][lip-34]) with the same pauser committee as `TriggerableWithdrawalsGateway`.
 
@@ -284,13 +281,12 @@ The DAO controls every upgrade in this LIP.
 | PQ registration adapter | New contract, one for each staking module with `0x02` withdrawal credentials | Not upgradable, no proxy |
 | PQ registration gateway | New contract | Not upgradable, no proxy |
 | `WithdrawalVault` | New implementation with the entry point and the gateway address. A new `finalizeUpgrade_vN` function raises its contract version by one | `WithdrawalsManagerProxy`, existing |
-| `LidoLocator` | New implementation with the gateway address | `OssifiableProxy`, existing |
 
 The upgrades do not change any existing storage layout. `WithdrawalVault` gets one immutable value and no new storage.
 
 **A new adapter.** The DAO grants `ADD_PQ_REGISTRATION_REQUEST_ROLE` to the new adapter and revokes it from the old one. The registrants stay in the old adapter, so each owner address sets its registrant again.
 
-**A new gateway.** `WithdrawalVault` keeps the gateway address as an immutable value. So replacing the gateway takes a new implementation of `WithdrawalVault`, a new implementation of `LidoLocator` with the new address, and role grants for the new gateway.
+**A new gateway.** `WithdrawalVault` keeps the gateway address as an immutable value. So replacing the gateway takes a new implementation of `WithdrawalVault` and role grants for the new gateway. The adapters read the new address from `WithdrawalVault`.
 
 **Change of the request library.** The request library is internal code of `WithdrawalVault`. Any change to it, such as a new size of the proof of possession, takes a new implementation of `WithdrawalVault`.
 
