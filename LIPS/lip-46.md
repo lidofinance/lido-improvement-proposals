@@ -30,7 +30,7 @@ This LIP changes only what its Specification describes. Every other part of the 
 
 ## Motivation
 
-EIP-8483 adds an execution layer request that lets a validator's withdrawal address (the execution address in its withdrawal credentials) commit 64 bytes of PQ material for that validator. The first 32 bytes are a public key of the lean eXtended Merkle Signature Scheme (leanXMSS). EIP-8483 gives the other 32 bytes no meaning, but says they are intended for verifiable random function (VRF) data. The consensus layer keeps one entry of PQ material per validator, and a later request overwrites it. How the PQ material is used is left to a later fork, which EIP-8483 calls the migration fork ([EIP-8483, Abstract][eip-8483-abstract] and ["Replacing instead of dropping existing registrations"][eip-8483-replacing]).
+EIP-8483 adds an execution layer request that lets a validator's withdrawal address (the execution address in its withdrawal credentials) commit 64 bytes of PQ material for that validator. The first 32 bytes are a public key of the lean eXtended Merkle Signature Scheme (leanXMSS). EIP-8483 gives the other 32 bytes no meaning, but says they are intended for verifiable random function (VRF) data. The consensus layer keeps one entry of PQ material per validator, and a later request overwrites it. It also removes the entry when the validator initiates an exit or becomes the source of a consolidation. How the PQ material is used is left to a later fork, which EIP-8483 calls the migration fork ([EIP-8483, Abstract][eip-8483-abstract] and ["Replacing instead of dropping existing registrations"][eip-8483-replacing]).
 
 The consensus layer authorizes a registration by where it comes from: it accepts a request only if the source address is the validator's withdrawal address ([EIP-8483, "Authorization by source address"][eip-8483-authorization-by-source-address]). There are four more conditions: the consensus layer knows the validator, the validator has compounding (`0x02`) withdrawal credentials, it has not initiated an exit, and no current registration holds the same leanXMSS public key ([consensus-specs, `process_validator_pq_registration_request`][cs-validator-request]).
 
@@ -78,7 +78,7 @@ A registration has no effect on the validator until the migration fork.
 
 ### PQ registration adapter
 
-Each staking module with `0x02` withdrawal credentials gets its own PQ registration adapter. It keeps the staking module's address as an immutable value and reads node operators and keys through the `BaseModule` interface ([LIP-33][lip-33]), to which [LIP-42][lip-42] adds a record of each key's exit. It reads the gateway's address from `WithdrawalVault`, which it finds through `LidoLocator`. The DAO grants `ADD_PQ_REGISTRATION_REQUEST_ROLE` only to adapters of staking modules with `0x02` withdrawal credentials.
+Each staking module with `0x02` withdrawal credentials gets its own PQ registration adapter. It keeps the staking module's address as an immutable value and reads node operators and keys through the `BaseModule` interface ([LIP-33][lip-33]). It reads the exit status of each key with `getKeyExitStatus`, which comes with the proof-based exit accounting of [LIP-42][lip-42]. It reads the gateway's address from `WithdrawalVault`, which it finds through `LidoLocator`. The DAO grants `ADD_PQ_REGISTRATION_REQUEST_ROLE` only to adapters of staking modules with `0x02` withdrawal credentials.
 
 ```solidity
 struct PQMaterial {
@@ -118,7 +118,7 @@ Only the node operator's owner address can call `setRegistrant`. The adapter sto
 
 - `msg.sender` is the node operator's owner address or its registrant.
 - `registrations` is not empty and contains no key index twice.
-- Each key index refers to a deposited key that the staking module has not recorded as exited or withdrawn.
+- Each key index refers to a deposited key whose `getKeyExitStatus` is `NONE`, that is, the staking module has not recorded it as exited or withdrawn.
 
 The call then does two things:
 
@@ -255,7 +255,7 @@ The off-chain parts cover the consensus layer's checks, which the contracts in t
 
 The contracts in this LIP never learn whether the consensus layer accepted a request. So Lido needs registration monitoring for the validators of its staking modules.
 
-Registration monitoring forecasts whether the consensus layer will accept each queued request ([consensus-specs, `process_validator_pq_registration_request`][cs-validator-request]). After activation, it also reads the registrations from the beacon state. It lists every validator that has neither a registration nor a queued request.
+Registration monitoring forecasts whether the consensus layer will accept each queued request ([consensus-specs, `process_validator_pq_registration_request`][cs-validator-request]). After activation, it also reads the registrations from the beacon state. It lists every validator that has neither a registration nor a queued request and has not initiated an exit.
 
 Registration monitoring reports every ignored request and every request that replaces a validator's PQ material. It should also report malformed PQ material, and any leanXMSS public key or BLS public key that appears more than once among the staking modules' validators.
 
@@ -323,7 +323,7 @@ Copying a request from the calldata does not help a third party. The consensus l
 
 A thief who holds a node operator's owner address or registrant can register their own PQ material for that node operator's validators. After the migration fork, the thief signs for those validators and can get them slashed, but cannot withdraw the stake.
 
-Before the migration fork, the node operator can set a new registrant, register again or exit the validators. In the last blocks before the fork there is no time for that. EIP-8483 lets the migration fork ignore late requests, but no such point is defined ([EIP-8483, "Overwriting before the migration fork"][eip-8483-overwriting-before-the-migration-fork]).
+Before the migration fork, the node operator can set a new registrant, register again or exit the validators. In the last blocks before the fork there is no time for that. EIP-8483 lets the migration fork ignore late requests, but no such point is defined ([EIP-8483, "Overwriting before the migration fork"][eip-8483-overwriting-before-the-migration-fork]). How Lido handles registrations right before the migration fork is the subject of future LIPs (see [Known Issues](#known-issues)).
 
 ### A holder of `ADD_PQ_REGISTRATION_REQUEST_ROLE`
 
@@ -360,9 +360,14 @@ A request is ignored, for example, when the consensus layer processes it before 
 
 ## Known Issues
 
-- **Validators with `0x01` withdrawal credentials cannot register.** They exit at the migration fork. Before that, their stake can move to a validator with `0x02` withdrawal credentials, and that validator can register.
+- **The migration fork is loosely defined.** It has no fork epoch, and its specification is a work-in-progress draft ([consensus-specs, `pq` branch][pq-branch]). How Lido handles PQ registrations right before the migration fork, and validators whose node operators do not register, is the subject of future LIPs.
+- **Validators with `0x01` withdrawal credentials cannot register.** They exit at the migration fork unless their stake moves before it to a validator with `0x02` withdrawal credentials, and that validator registers. For the `0x01` staking modules:
+  - **Curated Module v1.** Its validators move to Curated Module v2 through the consolidations of [LIP-42][lip-42].
+  - **Simple DVT.** It reaches its end of life before the migration fork.
+  - **CSM.** If [EIP-8148][eip-8148] is included in Heze, the `0x02` CSM can use custom sweep thresholds, and node operators move there, likely by exiting their `0x01` keys and depositing to the `0x02` CSM. If it is not, CSM node operators exit their `0x01` keys before the migration fork.
 - **No notice to the node operator.** A node operator can miss an ignored request. It can also miss a registration that somebody else made.
 - **An owner address that cannot make calls.** If the reward address is a contract that cannot make arbitrary calls, and extended manager permissions are off, the node operator can neither register nor set a registrant.
+- **Deposits close to the migration fork.** In the current `pq` draft, a seed deposit still pending at the migration fork, and a top-up to a validator without a registration, are returned only by the sweep, up to 2^14 epochs after the fork ([consensus-specs `pq` branch, `fork.md`, Introduction][pq-fork-introduction]). Lido will need a deposit cutoff before that fork. It is out of scope of this LIP.
 - **A late request is lost.** The consensus layer never processes a request that is still queued at the migration fork. This includes a request from the last execution block before it.
 
 ## Links
@@ -371,7 +376,7 @@ A request is ignored, for example, when the consensus layer processes it before 
 
 - [EIP-8483: Post-Quantum Material Registration][eip-8483] (Draft, at `edba685d`)
 - [consensus-specs, `specs/heze`][cs-heze] (unstable specification without a fork epoch, at `02c6914d`)
-- [sys-asm#60: registration contracts][sys-asm-main] (open pull request, at `f4508ff3`)
+- [sys-asm#60: registration contracts][sys-asm-main] (open pull request, at `f4508ff3`). It verifies leanXMSS with one tree of height 32, so a proof of possession is 1,556 bytes. EIP-8483 at `edba685d` still gives 2,404 bytes, from the scheme before this change.
 - [LIP-33: Community Staking Module v3 and Curated Module v2][lip-33]
 - [LIP-34: CircuitBreaker — Programmable panic layer][lip-34]
 - [LIP-42: Curated Module v2 Phase 2. ValMart][lip-42]
@@ -380,6 +385,7 @@ A request is ignored, for example, when the consensus layer processes it before 
 
 - [consensus-specs, `pq` branch, `specs/_features/pq`][pq-branch] (migration fork, work-in-progress draft, at `ce96e033`)
 - [LIP-30: Triggerable Withdrawals Framework][lip-30]
+- [EIP-8148: Custom sweep threshold for validators][eip-8148] (Draft, at `fdb2d92d`)
 
 ## Copyright
 
@@ -396,6 +402,7 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 [eip-8483-public-pq-material]: https://github.com/ethereum/EIPs/blob/edba685d7f9a99910c0b5bb5d8c99ffd58e9f56d/EIPS/eip-8483.md#public-pq-material
 [eip-8483-requests-queued-before-activation]: https://github.com/ethereum/EIPs/blob/edba685d7f9a99910c0b5bb5d8c99ffd58e9f56d/EIPS/eip-8483.md#requests-queued-before-activation
 [eip-8483-system-call]: https://github.com/ethereum/EIPs/blob/edba685d7f9a99910c0b5bb5d8c99ffd58e9f56d/EIPS/eip-8483.md#system-call
+[eip-8148]: https://github.com/ethereum/EIPs/blob/fdb2d92d73d8118920889f6d0afa47169879a06f/EIPS/eip-8148.md
 [cs-heze]: https://github.com/ethereum/consensus-specs/tree/02c6914d339734be9aacc6c1cb627970b27c4cd4/specs/heze
 [cs-validator-request]: https://github.com/ethereum/consensus-specs/blob/02c6914d339734be9aacc6c1cb627970b27c4cd4/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request
 [pq-branch]: https://github.com/ethereum/consensus-specs/tree/ce96e033f01d138c72cf74f4faa1dfb80e84a08c/specs/_features/pq
