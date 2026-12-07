@@ -356,10 +356,7 @@ A request is ignored, for example, when the consensus layer processes it before 
 ## Known Issues
 
 - **The migration fork is loosely defined.** It has no fork epoch, and its specification is a work-in-progress draft ([consensus-specs, `pq` branch][pq-branch]). How Lido handles PQ registrations right before the migration fork, and validators whose node operators do not register, is the subject of future LIPs.
-- **Validators with `0x01` withdrawal credentials cannot register.** They exit at the migration fork unless their stake moves before it to a validator with `0x02` withdrawal credentials, and that validator registers. For the `0x01` staking modules:
-  - **Curated Module v1.** Its validators move to Curated Module v2 through the consolidations of [LIP-42][lip-42].
-  - **Simple DVT.** It reaches its end of life before the migration fork.
-  - **CSM.** If [EIP-8148][eip-8148] is included in Heze, the `0x02` CSM can use custom sweep thresholds, and node operators move there, likely by exiting their `0x01` keys and depositing to the `0x02` CSM. If it is not, CSM node operators exit their `0x01` keys before the migration fork.
+- **Validators with `0x01` withdrawal credentials cannot register.** They exit at the migration fork unless their stake moves before it to a validator with `0x02` withdrawal credentials, and that validator registers. The plan for the `0x01` staking modules is out of scope of this LIP.
 - **No notice to the node operator.** A node operator can miss an ignored request. It can also miss a registration that somebody else made.
 - **An owner address that cannot make calls.** If the reward address is a contract that cannot make arbitrary calls, and extended manager permissions are off, the node operator can neither register nor set a registrant.
 - **Deposits close to the migration fork.** In the current `pq` draft, a seed deposit still pending at the migration fork, and a top-up to a validator without a registration, are returned only by the sweep, up to 2^14 epochs after the fork ([consensus-specs `pq` branch, `fork.md`, Introduction][pq-fork-introduction]). Lido will need a deposit cutoff before that fork. It is out of scope of this LIP.
@@ -381,7 +378,6 @@ A request is ignored, for example, when the consensus layer processes it before 
 
 - [consensus-specs, `pq` branch, `specs/_features/pq`][pq-branch] (migration fork, work-in-progress draft, at `ce96e033`)
 - [LIP-30: Triggerable Withdrawals Framework][lip-30]
-- [EIP-8148: Custom sweep threshold for validators][eip-8148] (Draft, at `fdb2d92d`)
 
 ## Copyright
 
@@ -398,7 +394,6 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 [eip-8483-public-pq-material]: https://github.com/ethereum/EIPs/blob/edba685d7f9a99910c0b5bb5d8c99ffd58e9f56d/EIPS/eip-8483.md#public-pq-material
 [eip-8483-requests-queued-before-activation]: https://github.com/ethereum/EIPs/blob/edba685d7f9a99910c0b5bb5d8c99ffd58e9f56d/EIPS/eip-8483.md#requests-queued-before-activation
 [eip-8483-system-call]: https://github.com/ethereum/EIPs/blob/edba685d7f9a99910c0b5bb5d8c99ffd58e9f56d/EIPS/eip-8483.md#system-call
-[eip-8148]: https://github.com/ethereum/EIPs/blob/fdb2d92d73d8118920889f6d0afa47169879a06f/EIPS/eip-8148.md
 [cs-heze]: https://github.com/ethereum/consensus-specs/tree/02c6914d339734be9aacc6c1cb627970b27c4cd4/specs/heze
 [cs-validator-request]: https://github.com/ethereum/consensus-specs/blob/02c6914d339734be9aacc6c1cb627970b27c4cd4/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request
 [pq-branch]: https://github.com/ethereum/consensus-specs/tree/ce96e033f01d138c72cf74f4faa1dfb80e84a08c/specs/_features/pq
