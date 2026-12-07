@@ -298,7 +298,7 @@ The upgrades do not change any existing storage layout. `WithdrawalVault` gets o
 
 **Why one gateway serves all adapters, without a limit.** `WithdrawalVault` takes each kind of request from a single gateway. A limit would block honest registrations shortly before the migration fork. In exchange, an adapter that holds the role can send a request for another staking module's validator (see [A holder of `ADD_PQ_REGISTRATION_REQUEST_ROLE`](#a-holder-of-add_pq_registration_request_role)).
 
-**Why an adapter, and no PQ material in the staking module.** None of the specifications that define the PQ material is final, so this LIP does not put its format into the staking modules' storage. The adapter needs only what the staking module already returns: the owner address, the keys and the status of each key. So the staking modules stay as they are, and the DAO can replace an adapter without upgrading a staking module. The cost is that no Lido contract holds a validator's PQ material.
+**Why an adapter, and no PQ material in the staking module.** None of the specifications that define the PQ material is final, so this LIP does not put its format into the staking modules' storage. The adapter needs only what the staking module already returns: the owner address, the keys and the status of each key. So the staking modules stay as they are, and the DAO can replace an adapter without upgrading a staking module. The cost is that no Lido contract holds a validator's PQ material (see [Known Issues](#known-issues)).
 
 **Why `PQRegistrationRequestAdded` carries the proof of possession.** The migration fork changes how every validator signs, and nobody knows yet what the registration data will be needed for later. So Lido logs each request in full, as `WithdrawalVault` does for its other requests. No contract keeps the proof, which makes the event its only source besides the calldata. An interface can take the proof from the event to repeat a registration, and anyone can check every Lido registration again, for example after a fault is found in the proof check. The cost is 1,668 bytes of log data per key.
 
@@ -368,6 +368,7 @@ A request is ignored, for example, when the consensus layer processes it before 
 - **No notice to the node operator.** A node operator can miss an ignored request. It can also miss a registration that somebody else made.
 - **An owner address that cannot make calls.** If the reward address is a contract that cannot make arbitrary calls, and extended manager permissions are off, the node operator can neither register nor set a registrant.
 - **Deposits close to the migration fork.** In the current `pq` draft, a seed deposit still pending at the migration fork, and a top-up to a validator without a registration, are returned only by the sweep, up to 2^14 epochs after the fork ([consensus-specs `pq` branch, `fork.md`, Introduction][pq-fork-introduction]). Lido will need a deposit cutoff before that fork. It is out of scope of this LIP.
+- **Lido contracts do not hold the leanXMSS public keys.** In the current `pq` draft, a validator's leanXMSS public key replaces its BLS public key at the migration fork. From then on, an execution layer request names the leanXMSS public key, and the consensus layer ignores a request that names a BLS public key ([consensus-specs `pq` branch, `is_legacy_pubkey`][pq-legacy-pubkey]). So `WithdrawalVault` cannot send a withdrawal or consolidation request for a validator by the BLS public key that its staking module stores. Triggerable exits ([LIP-30][lip-30]) and the consolidations of [LIP-42][lip-42] will need each validator's leanXMSS public key, for example from a proof against the beacon state. This is the subject of future LIPs.
 - **A late request is lost.** The consensus layer never processes a request that is still queued at the migration fork. This includes a request from the last execution block before it.
 
 ## Links
@@ -407,6 +408,7 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 [cs-validator-request]: https://github.com/ethereum/consensus-specs/blob/02c6914d339734be9aacc6c1cb627970b27c4cd4/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request
 [pq-branch]: https://github.com/ethereum/consensus-specs/tree/ce96e033f01d138c72cf74f4faa1dfb80e84a08c/specs/_features/pq
 [pq-fork-introduction]: https://github.com/ethereum/consensus-specs/blob/ce96e033f01d138c72cf74f4faa1dfb80e84a08c/specs/_features/pq/fork.md#introduction
+[pq-legacy-pubkey]: https://github.com/ethereum/consensus-specs/blob/ce96e033f01d138c72cf74f4faa1dfb80e84a08c/specs/_features/pq/beacon-chain.md#new-is_legacy_pubkey
 [pq-withdrawability-delay]: https://github.com/ethereum/consensus-specs/blob/ce96e033f01d138c72cf74f4faa1dfb80e84a08c/specs/_features/pq/beacon-chain.md#time-parameters-1
 [sys-asm-main]: https://github.com/ethereum/sys-asm/blob/f4508ff3d0d8e70f080691fc65e96ed31c8b7b18/src/pq_validator_registrations/main.eas
 
