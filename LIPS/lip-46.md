@@ -81,14 +81,9 @@ A registration has no effect on the validator until the migration fork.
 Each staking module with `0x02` withdrawal credentials gets its own PQ registration adapter. It keeps the staking module's address as an immutable value and reads node operators and keys through the `BaseModule` interface ([LIP-33][lip-33]). It reads the exit status of each key with `getKeyExitStatus`, which comes with the proof-based exit accounting of [LIP-42][lip-42]. It reads the gateway's address from `WithdrawalVault`, which it finds through `LidoLocator`. The DAO grants `ADD_PQ_REGISTRATION_REQUEST_ROLE` only to adapters of staking modules with `0x02` withdrawal credentials.
 
 ```solidity
-struct PQMaterial {
-    bytes32 xmssPubkey;   // first 32 bytes of the PQ material: the leanXMSS public key
-    bytes32 vrfData;      // other 32 bytes; EIP-8483 names VRF data as their intended use
-}
-
 struct PQRegistration {
     uint256 keyIndex;     // index of the key in the key list of the node operator
-    PQMaterial pqMaterial;
+    bytes pqData;         // PQ material, 64 bytes
     bytes proof;          // leanXMSS proof of possession, 1,556 bytes
 }
 
@@ -298,7 +293,7 @@ The upgrades do not change any existing storage layout. `WithdrawalVault` gets o
 
 **Why one gateway serves all adapters, without a limit.** `WithdrawalVault` takes each kind of request from a single gateway. A limit would block honest registrations shortly before the migration fork. In exchange, an adapter that holds the role can send a request for another staking module's validator (see [A holder of `ADD_PQ_REGISTRATION_REQUEST_ROLE`](#a-holder-of-add_pq_registration_request_role)).
 
-**Why an adapter, and no PQ material in the staking module.** None of the specifications that define the PQ material is final, so this LIP does not put its format into the staking modules' storage. The adapter needs only what the staking module already returns: the owner address, the keys and the status of each key. So the staking modules stay as they are, and the DAO can replace an adapter without upgrading a staking module. The cost is that no Lido contract holds a validator's PQ material (see [Known Issues](#known-issues)).
+**Why an adapter, and no PQ material in the staking module.** None of the specifications that define the PQ material is final, so this LIP does not put its format into the staking modules' storage or into the adapter's interface. The adapter needs only what the staking module already returns: the owner address, the keys and the status of each key. So the staking modules stay as they are, and the DAO can replace an adapter without upgrading a staking module. The cost is that no Lido contract holds a validator's PQ material (see [Known Issues](#known-issues)).
 
 **Why `PQRegistrationRequestAdded` carries the proof of possession.** The migration fork changes how every validator signs, and nobody knows yet what the registration data will be needed for later. So Lido logs each request in full, as `WithdrawalVault` does for its other requests. No contract keeps the proof, which makes the event its only source besides the calldata. An interface can take the proof from the event to repeat a registration, and anyone can check every Lido registration again, for example after a fault is found in the proof check. The cost is 1,668 bytes of log data per key.
 
