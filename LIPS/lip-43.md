@@ -19,7 +19,7 @@ For the off-chain components of the [Accounting](https://docs.lido.fi/guides/ora
 - Builds every report from the first non-missed child state of `ref_slot`, while retaining `ref_slot` as the report's time reference;
 - Adds withdrawals deducted on the consensus layer but not yet credited on the execution layer back to Lido CL balances;
 - Identifies bunker-mode balance samples by CL state root instead of EL block number;
-- Switches the Validator Exit Bus Oracle to the uncapped exit churn limit, with parameters read from the network config;
+- Switches the Validator Exit Bus Oracle to the uncapped exit churn limit;
 - Limits the sweep-cycle prediction to validator withdrawals;
 - Moves the per-report limit on validator exit requests from a hard-coded oracle constant to the `ValidatorsExitBusOracle` contract;
 - Updates Beacon API handling and oracle consensus versions.
@@ -79,7 +79,7 @@ In the child state, validator balances already have the expected withdrawals ded
   - For a report with a post-Gloas `ref_slot`, the read slot is the first non-missed slot after `ref_slot`.
 - The oracle waits for the read slot to be finalized before building a report.
 - `ref_slot` stays in the report and remains the basis for all timestamps. The event lookback cutoff is computed from `ref_slot` and the genesis time instead of the anchor block timestamp.
-- The `payload_expected_withdrawals` amounts of Lido validators are added back to the CL balances read from each beacon state used for the report. A validator may have several entries, and all of them are added to its balance. This step is required for all oracles.
+- All oracles add the `payload_expected_withdrawals` amounts of Lido validators back to the CL balances they report. The past balance used for the vault slashing reserve is read as is: it comes from an older state with no matching EL data, so it has no in-flight gap to close.
 - Because the report algorithm changes, the consensus version is bumped as part of the on-chain vote in `AccountingOracle`, `ValidatorsExitBusOracle`, and the `CSFeeOracle` contracts of CSM, CSM `0x02`, and CM v2.
 
 ### 2. Accounting Oracle
@@ -138,18 +138,6 @@ This proposal also closes technical debt from a hotfix. Gas limit issues were fo
 - The maximum number of validators per report is set to `500` in the `ValidatorsExitBusOracle` contract by calling `setMaxValidatorsPerReport(500)` as part of the on-chain vote.
 - The Validator Exit Bus Oracle reads this value from the `ValidatorsExitBusOracle` contract (`getMaxValidatorsPerReport()`) and uses it as the maximum number of validators requested for exit in a single report. The hard-coded hotfix constant is removed.
 
-```python
-def get_exit_churn_limit(total_active_balance, min_per_epoch_churn_limit, churn_limit_quotient) -> Gwei:
-    churn = max(min_per_epoch_churn_limit, total_active_balance // churn_limit_quotient)
-    return Gwei(churn - churn % EFFECTIVE_BALANCE_INCREMENT)
-
-if is_gloas:
-    min_churn, quotient = self.w3.cc.get_config_spec().gloas_exit_churn_params()  # Raises if missing.
-    per_epoch_churn = get_exit_churn_limit(total_active_balance, min_churn, quotient)
-else:
-    per_epoch_churn = get_activation_exit_churn_limit(total_active_balance)
-```
-
 ### 4. Beacon API Compatibility in Oracles
 
 This proposal switches the oracles to the v2 proposer-duties endpoint and supports the `SLOT_DURATION_MS` config field. Both changes take effect with the oracle release and the new consensus version, independent of the Gloas activation date.
@@ -163,7 +151,6 @@ This proposal switches the oracles to the v2 proposer-duties endpoint and suppor
 
 - For all duties, use `GET /eth/v2/validator/duties/proposer/{epoch}`, starting with the oracle release that enables the new consensus version. Its `dependent_root` is `get_block_root_at_slot(state, compute_start_slot_at_epoch(epoch - 1) - 1)` (or the genesis block root on underflow). A `dependent_root` mismatch is fatal. There is no fallback to v1, so the oracle requires consensus nodes that support v2 from the moment the release is deployed.
 - Accept either `SLOT_DURATION_MS` or `SECONDS_PER_SLOT`. Raise an error when both are missing, when they are inconsistent, or when the duration is not a whole number of seconds.
-- Read the churn parameters for §3 from the same node config.
 
 ### 5. On-chain Verifier Changes
 
