@@ -1,6 +1,6 @@
 ---
 lip: 48
-title: Upgrade Meta - Lido Core + Staking Modules Phase 2
+title: "Meta: Lido Core + Staking Modules Phase 2"
 status: WIP
 author: Dmitry Gusakov (@dgusakov)
 discussions-to: TBD
