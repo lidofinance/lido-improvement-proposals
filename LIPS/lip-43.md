@@ -1,9 +1,9 @@
 ---
 lip: 43
 title: Ensuring Compatibility with Ethereum’s Glamsterdam Upgrade
-status: draft
+status: Proposed
 author: Dmitry Gusakov (@dgusakov), Dmitry Chernukhin (@madlabman), Raman Siamionau (@F4ever), Alexander H (@hweawer)
-discussions-to: <create a thread on https://research.lido.fi/ and drop the link here>
+discussions-to: https://research.lido.fi/t/lip-43-ensuring-compatibility-with-ethereums-glamsterdam-upgrade/12277
 created: 2026-10-01
 updated: 2026-11-20
 ---
