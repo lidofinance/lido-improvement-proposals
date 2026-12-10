@@ -41,12 +41,12 @@ This LIP adds one function to `StakingVault`.
 ///         to the registration contract.
 /// @param pubkeys BLS public keys, 48 bytes each
 /// @param pqData PQ material, one for each BLS public key
-/// @param proofs Proofs of possession, one for each BLS public key
+/// @param signatures Proofs of possession, one for each BLS public key
 /// @param refundRecipient Receiver of the unspent ETH. Zero address: `msg.sender`
 function registerPQMaterial(
     bytes[] calldata pubkeys,
     bytes[] calldata pqData,
-    bytes[] calldata proofs,
+    bytes[] calldata signatures,
     address refundRecipient
 ) external payable;
 ```
