@@ -40,8 +40,8 @@ This LIP adds one function to `StakingVault`.
 /// @notice Sends PQ registration requests for validators of the vault
 ///         to the registration contract.
 /// @param pubkeys BLS public keys, 48 bytes each
-/// @param pqData PQ material, 64 bytes each
-/// @param proofs Proofs of possession, 1,556 bytes each
+/// @param pqData PQ material, one for each BLS public key
+/// @param proofs Proofs of possession, one for each BLS public key
 /// @param refundRecipient Receiver of the unspent ETH. Zero address: `msg.sender`
 function registerPQMaterial(
     bytes[] calldata pubkeys,
