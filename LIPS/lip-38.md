@@ -242,8 +242,9 @@ Rebalancing works **per CMv2 node operator id**, but measures stake and weight t
 - **`operatorWeight`** — the operator's **effective** weight `ew_i = w_i × share_i / 10,000`, as returned by `getOperatorWeights` ([LIP-35](./lip-35.md)).
 - **`moduleTotalWeight`** — the sum of `operatorWeight` over operators participating in the calculation, **excluding** operators inside the grace period (see the grace period below).
 - **`externalStake`** — the operator's share of its group's external stake, `es_i = totalExternalStake × ew_i / Σ ew_group`. `0` for an operator whose group has no external operators.
+- **`totalExternalStake`** — the active CMv1 balance of the group's `ExternalOperator` records ([LIP-33](./lip-33.md#accounting-for-the-external-stake)) **minus their in-flight withdrawals**, counted per validator by the [In-flight withdrawals](#in-flight-withdrawals) rules **without the horizon `T`**, including requests added earlier in this report.
 - **`currentStake`** = active CMv2 balance − in-flight withdrawals + incoming deposits + `externalStake`, where:
-  - **in-flight withdrawals** are counted per validator by the [In-flight withdrawals](#in-flight-withdrawals) rules, including requests added earlier in this report, and only for validators included in the active balance;
+  - **in-flight withdrawals** are counted per validator by the [In-flight withdrawals](#in-flight-withdrawals) rules **without the horizon `T`**, including requests added earlier in this report, and only for validators included in the active balance;
   - **incoming deposits** are the operator's deposits and top-ups in CL `pending_deposits` at `refSlot`.
 - **`moduleStake`** — the sum of `currentStake` over participating operators, **excluding** operators inside the grace period.
 - **`moduleInTransit`** — the part of the protocol's ETH in transit that is expected to be deposited into CMv2 (see [ETH-in-transit budget](#eth-in-transit-budget)). Used **only in Phase 3**, and computed once at its start.
@@ -284,16 +285,18 @@ ethInTransit = inFlightAll              // all balance requested for withdrawal 
              + bufferedEther            // Lido buffer, including the withdrawals reserve
              − unfinalizedStETH
 
-(_, allocated, _) = StakingRouter.getDepositAllocations(max(0, ethInTransit), true)
-moduleInTransit   = allocated[CMv2 module index]
+x = max(0, ethInTransit)
+(_, allocatedNew, _)   = StakingRouter.getDepositAllocations(x, false)  // predeposits to free keys
+(_, allocatedTopUp, _) = StakingRouter.getDepositAllocations(x, true)   // top-ups
+moduleInTransit = max(allocatedNew[CMv2 module index], allocatedTopUp[CMv2 module index])
 
 rebalancingBudget = min(ACTIVE_REBALANCING_RATE_LIMIT,
                         max(0, ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT − ethInTransit))
 ```
 
-- **`inFlightAll`** counts every withdrawal requested earlier and not yet withdrawn, from all four sources and by the per-validator rules of [In-flight withdrawals](#in-flight-withdrawals), but **without the horizon `T`**: a request counts however late it is expected to arrive. It also includes the requests added by Phases 1 and 2 of this report. The same per-validator amounts are subtracted from `currentStake`, so each requested ETH leaves `moduleStake` exactly when it enters `ethInTransit`.
+- **`inFlightAll`** counts every withdrawal requested earlier and not yet withdrawn, from all four sources and by the per-validator rules of [In-flight withdrawals](#in-flight-withdrawals), but **without the horizon `T`**: a request counts however late it is expected to arrive. It also includes the requests added by Phases 1 and 2 of this report.
 - **When computed.** `ethInTransit`, `moduleInTransit` and `rebalancingBudget` are computed once, at the start of Phase 3, after Phases 1 and 2 have added their requests, at the same moment the targets are fixed (see the stopping condition below). Phases 1 and 2 do not use them.
-- **Module split.** The Oracle splits `max(0, ethInTransit)` across modules with the `StakingRouter` view `getDepositAllocations(amount, true)`, called at the reference block, and takes the CMv2 entry of `allocated` as `moduleInTransit`. The view applies the same module stake share limits, capacities and MinFirst priority as real deposits.
+- **Module split.** The Oracle splits `max(0, ethInTransit)` across modules with the `StakingRouter` view `getDepositAllocations`, called at the reference block, once with `false` and once with `true`, and takes the larger CMv2 entry as `moduleInTransit`.
 - **WQ first.** ETH that finalizes the WQ does not return to the modules, so `unfinalizedStETH` is subtracted. If `ethInTransit` is negative, `moduleInTransit` is `0` and the full budget is available: the withdrawn stake goes to the WQ and the module really shrinks.
 - **Pending deposits** are already counted in `currentStake`, so each withdrawn ETH is counted exactly once on its way back: in `moduleInTransit` until it is deposited, then in `currentStake`.
 - **Grace period.** `moduleInTransit` is counted in full, even though part of it may be deposited to operators inside the grace period. This can only raise the targets of participating operators, so it never adds withdrawals.
