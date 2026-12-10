@@ -30,7 +30,7 @@ This LIP changes only what its Specification describes. Every other part of the 
 
 ## Motivation
 
-EIP-8483 adds an execution layer request that lets a validator's withdrawal address (the execution address in its withdrawal credentials) commit 64 bytes of PQ material for that validator. The first 32 bytes are a public key of the lean eXtended Merkle Signature Scheme (leanXMSS). EIP-8483 gives the other 32 bytes no meaning, but says they are intended for verifiable random function (VRF) data. The consensus layer keeps one entry of PQ material per validator, and a later request overwrites it. It also removes the entry when the validator initiates an exit or becomes the source of a consolidation. How the PQ material is used is left to a later fork, which EIP-8483 calls the migration fork ([EIP-8483, Abstract][eip-8483-abstract] and ["Replacing instead of dropping existing registrations"][eip-8483-replacing]).
+EIP-8483 adds an execution layer request that lets a validator's withdrawal address (the execution address in its withdrawal credentials) commit PQ material for that validator. The PQ material starts with a public key of the lean eXtended Merkle Signature Scheme (leanXMSS). EIP-8483 gives the rest no meaning, but says it is intended for verifiable random function (VRF) data. The consensus layer keeps one entry of PQ material per validator, and a later request overwrites it. It also removes the entry when the validator initiates an exit or becomes the source of a consolidation. How the PQ material is used is left to a later fork, which EIP-8483 calls the migration fork ([EIP-8483, Abstract][eip-8483-abstract] and ["Replacing instead of dropping existing registrations"][eip-8483-replacing]).
 
 The consensus layer authorizes a registration by where it comes from: it accepts a request only if the source address is the validator's withdrawal address ([EIP-8483, "Authorization by source address"][eip-8483-authorization-by-source-address]). There are four more conditions: the consensus layer knows the validator, the validator has compounding (`0x02`) withdrawal credentials, it has not initiated an exit, and no current registration holds the same leanXMSS public key ([consensus-specs, `process_validator_pq_registration_request`][cs-validator-request]).
 
@@ -83,8 +83,8 @@ Each staking module with `0x02` withdrawal credentials gets its own PQ registrat
 ```solidity
 struct PQRegistration {
     uint256 keyIndex;     // index of the key in the key list of the node operator
-    bytes pqData;         // PQ material, 64 bytes
-    bytes proof;          // leanXMSS proof of possession, 1,556 bytes
+    bytes pqData;         // PQ material
+    bytes proof;          // leanXMSS proof of possession
 }
 
 /// @notice Sends one registration request for each listed key of a node operator.
@@ -134,8 +134,8 @@ The PQ registration gateway is a new contract in Lido core. One gateway serves a
 /// @notice Sends PQ registration requests to the registration contract
 ///         through `WithdrawalVault`.
 /// @param pubkeys BLS public keys, 48 bytes each
-/// @param pqData PQ material, 64 bytes each
-/// @param proofs Proofs of possession, 1,556 bytes each
+/// @param pqData PQ material, one for each BLS public key
+/// @param proofs Proofs of possession, one for each BLS public key
 /// @param refundRecipient Receiver of the unspent ETH. Zero address: `msg.sender`
 function addPQRegistrationRequests(
     bytes[] calldata pubkeys,
@@ -168,8 +168,8 @@ address public immutable PQ_REGISTRATION_GATEWAY;
 
 /// @notice Sends PQ registration requests to the registration contract.
 /// @param pubkeys BLS public keys, 48 bytes each
-/// @param pqData PQ material, 64 bytes each
-/// @param proofs Proofs of possession, 1,556 bytes each
+/// @param pqData PQ material, one for each BLS public key
+/// @param proofs Proofs of possession, one for each BLS public key
 function addPQRegistrationRequests(
     bytes[] calldata pubkeys,
     bytes[] calldata pqData,
@@ -188,7 +188,7 @@ Only `PQ_REGISTRATION_GATEWAY` can call `addPQRegistrationRequests`. The functio
 
 - **Address.** The library keeps the registration contract's address as a constant. EIP-8483 has not assigned the address yet.
 - **Fee.** The library reads the fee by calling the registration contract with empty calldata. The read reverts if the call fails or does not return exactly 32 bytes.
-- **Lengths.** The library checks that every BLS public key is 48 bytes, every PQ material is 64 bytes and every proof of possession is 1,556 bytes. It also checks that the three arrays have the same length and are not empty.
+- **Lengths.** The library checks that every BLS public key, every PQ material and every proof of possession has the length that the registration contract takes. This LIP does not give the lengths of the PQ material and of the proof of possession, because the leanXMSS parameters are not final. It also checks that the three arrays have the same length and are not empty.
 - **Requests.** `WithdrawalVault` passes the fee for one request. For each request, the library calls the registration contract with that fee. The calldata is the BLS public key, the PQ material and the proof of possession, in this order. If a call fails, the library reverts with the calldata of the failed request.
 
 A registration call reverts as long as the registration contract has no code at its address, because the fee read fails. It also reverts while the registration contract's queue is disabled, a state that EIP-8483 reserves for the migration fork ([EIP-8483, "System call"][eip-8483-system-call]).
@@ -221,7 +221,7 @@ event RegistrantSet(uint256 indexed nodeOperatorId, address indexed owner, addre
 ///         that it sends to the registration contract.
 /// @param pubkey BLS public key of the validator (indexed: the topic is its hash)
 /// @param request Exact calldata for the registration contract: the BLS public key,
-///        the PQ material and the proof of possession, 1,668 bytes in total
+///        the PQ material and the proof of possession
 event PQRegistrationRequestAdded(bytes indexed pubkey, bytes request);
 ```
 
@@ -295,7 +295,7 @@ The upgrades do not change any existing storage layout. `WithdrawalVault` gets o
 
 **Why an adapter, and no PQ material in the staking module.** None of the specifications that define the PQ material is final, so this LIP does not put its format into the staking modules' storage or into the adapter's interface. The adapter needs only what the staking module already returns: the owner address, the keys and the status of each key. So the staking modules stay as they are, and the DAO can replace an adapter without upgrading a staking module. The cost is that no Lido contract holds a validator's PQ material (see [Known Issues](#known-issues)).
 
-**Why `PQRegistrationRequestAdded` carries the proof of possession.** The migration fork changes how every validator signs, and nobody knows yet what the registration data will be needed for later. So Lido logs each request in full, as `WithdrawalVault` does for its other requests. No contract keeps the proof, which makes the event its only source besides the calldata. An interface can take the proof from the event to repeat a registration, and anyone can check every Lido registration again, for example after a fault is found in the proof check. The cost is 1,668 bytes of log data per key.
+**Why `PQRegistrationRequestAdded` carries the proof of possession.** The migration fork changes how every validator signs, and nobody knows yet what the registration data will be needed for later. So Lido logs each request in full, as `WithdrawalVault` does for its other requests. No contract keeps the proof, which makes the event its only source besides the calldata. An interface can take the proof from the event to repeat a registration, and anyone can check every Lido registration again, for example after a fault is found in the proof check. The cost is the log data of one full request per key.
 
 ## Security Considerations
 
@@ -334,7 +334,7 @@ The refund is a call to the refund recipient. It is the last thing the gateway d
 
 ### Unchecked VRF data
 
-No contract checks the second 32 bytes of the PQ material. The proof of possession does not cover them.
+No contract checks the part of the PQ material that follows the leanXMSS public key. The proof of possession does not cover it.
 
 ### Denial of service
 
@@ -369,7 +369,7 @@ A request is ignored, for example, when the consensus layer processes it before 
 
 - [EIP-8483: Post-Quantum Material Registration][eip-8483] (Draft, at `edba685d`)
 - [consensus-specs, `specs/heze`][cs-heze] (unstable specification without a fork epoch, at `02c6914d`)
-- [sys-asm#60: registration contracts][sys-asm-main] (open pull request, at `f4508ff3`). It verifies leanXMSS with one tree of height 32, so a proof of possession is 1,556 bytes. EIP-8483 at `edba685d` still gives 2,404 bytes, from the scheme before this change.
+- [sys-asm#60: registration contracts][sys-asm-main] (open pull request, at `f4508ff3`). It verifies leanXMSS with one tree of height 32. EIP-8483 at `edba685d` still describes the scheme before this change.
 - [LIP-33: Community Staking Module v3 and Curated Module v2][lip-33]
 - [LIP-34: CircuitBreaker — Programmable panic layer][lip-34]
 - [LIP-42: Curated Module v2 Phase 2. ValMart][lip-42]
