@@ -84,7 +84,7 @@ Each staking module with `0x02` withdrawal credentials gets its own PQ registrat
 struct PQRegistration {
     uint256 keyIndex;     // index of the key in the key list of the node operator
     bytes pqData;         // PQ material
-    bytes proof;          // leanXMSS proof of possession
+    bytes signature;      // leanXMSS proof of possession
 }
 
 /// @notice Sends one registration request for each listed key of a node operator.
@@ -135,12 +135,12 @@ The PQ registration gateway is a new contract in Lido core. One gateway serves a
 ///         through `WithdrawalVault`.
 /// @param pubkeys BLS public keys, 48 bytes each
 /// @param pqData PQ material, one for each BLS public key
-/// @param proofs Proofs of possession, one for each BLS public key
+/// @param signatures Proofs of possession, one for each BLS public key
 /// @param refundRecipient Receiver of the unspent ETH. Zero address: `msg.sender`
 function addPQRegistrationRequests(
     bytes[] calldata pubkeys,
     bytes[] calldata pqData,
-    bytes[] calldata proofs,
+    bytes[] calldata signatures,
     address refundRecipient
 ) external payable;
 ```
@@ -169,11 +169,11 @@ address public immutable PQ_REGISTRATION_GATEWAY;
 /// @notice Sends PQ registration requests to the registration contract.
 /// @param pubkeys BLS public keys, 48 bytes each
 /// @param pqData PQ material, one for each BLS public key
-/// @param proofs Proofs of possession, one for each BLS public key
+/// @param signatures Proofs of possession, one for each BLS public key
 function addPQRegistrationRequests(
     bytes[] calldata pubkeys,
     bytes[] calldata pqData,
-    bytes[] calldata proofs
+    bytes[] calldata signatures
 ) external payable;
 
 /// @return Current fee of the registration contract for one request
