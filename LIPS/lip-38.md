@@ -688,7 +688,7 @@ A new contract is **added** that lets the CM Committee ([CMC](lip-33.md#cmc)) up
 | `ACTIVE_REBALANCING_OPERATOR_EXCESS_BP`  | uint (bp)     | `MIN_VALUE` ≤ value ≤ `MAX_VALUE` | Lower bound keeps small deviations from triggering rebalancing.                                          |
 | `ACTIVE_REBALANCING_MODULE_EXCESS_BP`    | uint (bp)     | `MIN_VALUE` ≤ value ≤ `MAX_VALUE` | Lower bound keeps small deviations from triggering rebalancing.                                          |
 | `ACTIVE_REBALANCING_GRACE_PERIOD_EPOCHS` | uint (epochs) | `MIN_VALUE` ≤ value ≤ `MAX_VALUE` | Lower bound protects newly onboarded operators; upper bound limits how long an operator can stay exempt. |
-| `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT` | uint (ETH) | `MIN_VALUE` ≤ value ≤ `MAX_VALUE` | Upper bound limits how much rebalancing can over-withdraw before earlier withdrawals are redeposited.  |
+| `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT` | uint (ETH) | `MIN_VALUE` ≤ value ≤ `MAX_VALUE` | Upper bound limits how much ETH can be in transit. |
 
 ### Triggerable Withdrawals Bus Bot
 
