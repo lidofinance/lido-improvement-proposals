@@ -207,7 +207,7 @@ Removed:
 
 - the `IncorrectTotalActivatedBalance` error;
 - the `appearedEthAmountPerDayLimit` field of `LimitsList` and of the packed limits;
-- `setAppearedEthAmountPerDayLimit` and `APPEARED_ETH_AMOUNT_PER_DAY_LIMIT_MANAGER_ROLE`.
+- `setAppearedEthAmountPerDayLimit`, `APPEARED_ETH_AMOUNT_PER_DAY_LIMIT_MANAGER_ROLE` and the `AppearedEthAmountPerDayLimitSet` event.
 
 The `LimitsList` fields after `exitedEthAmountPerDayLimit` move one position up.
 
