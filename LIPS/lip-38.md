@@ -119,7 +119,7 @@ All three phases reuse the same machinery. It is driven by one governance-tunabl
 
 - **`EXIT_ITERATION_CHUNK`** (default **32 ETH**) — the fixed unit of demand the iterator allocates per step.
 
-**Iteration granularity.** The iterator processes exit demand in fixed `EXIT_ITERATION_CHUNK` (32 ETH) steps. Each step gives one chunk of demand to the highest-ranked operator and one of its validators, then ranks again. This keeps the order balanced across operators. The chunk matches the 32 ETH unit in which the `StakingRouter` allocates deposits, so the iterator does not withdraw stake more finely than deposits can return it, and deviations smaller than one chunk are left alone instead of costing a request fee each time. A chunk becomes a PWR of up to `EXIT_ITERATION_CHUNK` from a `0x02` validator, or an FWR.
+**Iteration granularity.** The iterator processes exit demand in fixed `EXIT_ITERATION_CHUNK` (32 ETH) steps. Each step gives one chunk of demand to the highest-ranked operator and one of its validators, then ranks again. This keeps the order balanced across operators. The default chunk matches the 32 ETH unit in which the `StakingRouter` allocates deposits across modules, so the iterator does not withdraw stake more finely than a module receives it, and deviations smaller than one chunk are left alone instead of costing a request fee each time. A chunk becomes a PWR of up to `EXIT_ITERATION_CHUNK` from a `0x02` validator, or an FWR.
 
 **PWR vs. FWR selection.** The Oracle always prefers a PWR. A validator is **PWR-eligible** when its module has `partialWithdrawalsAllowed` set in the `StakingRouter` (CMv2) and its balance is **at least 33 ETH**, i.e. at least 1 ETH above `MIN_ACTIVATION_BALANCE` (32 ETH). If the highest-ranked Node Operator has a PWR-eligible validator, the step takes a partial withdrawal of `min(EXIT_ITERATION_CHUNK, balance − MIN_ACTIVATION_BALANCE)` from it, leaving the validator active. Only if the operator has **no** PWR-eligible validator does the Oracle issue an **FWR** for its oldest validator — the one with the lowest validator index. This is the last ranking predicate in every phase. More than one step can select the same validator in one report. These allocations are combined into one PWR intent, so the final PWR can be larger than `EXIT_ITERATION_CHUNK`, but never larger than `MAX_PWR_AMOUNT` (2016 ETH, see [WithdrawalsOracle](#withdrawalsoracle)). Each WO report MUST contain at most one PWR intent per validator, and its amount MUST NOT exceed `MAX_PWR_AMOUNT`.
 
@@ -237,7 +237,7 @@ This phase applies **only to the CMv2 staking module** and adds exit demand agai
 
 **Data model.** Phase 3 and Phase 1 criterion 4 for CMv2 use the following definitions:
 
-Rebalancing works **per CMv2 node operator id**, but measures stake and weight the same way the CMv2 deposit allocator does ([LIP-33 Meta Registry](./lip-33.md#meta-operators-registry)), including each operator's share of its `OperatorGroup`'s external (CMv1) stake.
+Rebalancing works **per CMv2 node operator id**. It uses the same weights and the same split of the `OperatorGroup`'s external (CMv1) stake as the CMv2 deposit allocator ([LIP-33 Meta Registry](./lip-33.md#meta-operators-registry)), but measures stake from the CL state at `refSlot`. The allocator counts external stake as 32 ETH per active CMv1 validator and CMv2 stake by the balances tracked in the module ([LIP-42](./lip-42.md#new-balance-tracking-mechanism-for-cmv2)), so the two can differ for a short time, for example while a CMv1 exit is in flight.
 
 - **`operatorWeight`** — the operator's **effective** weight `ew_i = w_i × share_i / 10,000`, as returned by `getOperatorWeights` ([LIP-35](./lip-35.md)).
 - **`moduleTotalWeight`** — the sum of `operatorWeight` over operators participating in the calculation, **excluding** operators inside the grace period (see the grace period below).
@@ -259,7 +259,7 @@ Rebalancing works **per CMv2 node operator id**, but measures stake and weight t
 | `ACTIVE_REBALANCING_OPERATOR_EXCESS_BP`  | uint (bp)     | Operator-level trigger: `currentStake` over `targetStake` as a share of `targetStake`.                                                                    |
 | `ACTIVE_REBALANCING_MODULE_EXCESS_BP`    | uint (bp)     | Module-level trigger: the sum of over-target stake across all operators as a share of total module stake.                                                 |
 | `ACTIVE_REBALANCING_GRACE_PERIOD_EPOCHS` | uint (epochs) | Epochs since the operator's first validator `activation_epoch` before it counts toward `moduleStake`/`moduleTotalWeight` and participates in rebalancing. |
-| `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT` | uint (ETH) | Max ETH in transit across the protocol up to which Phase 3 may add withdrawals (see [ETH-in-transit budget](#eth-in-transit-budget)). |
+| `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT`  | uint (ETH)    | Max ETH in transit across the protocol up to which Phase 3 may add withdrawals (see [ETH-in-transit budget](#eth-in-transit-budget)).                     |
 
 All six keys are editable by the CM Committee ([CMC](lip-33.md#cmc)) directly through a dedicated proxy contract (see [Active rebalancing config proxy](#active-rebalancing-config-proxy)).
 
@@ -274,20 +274,19 @@ While neither condition holds, Phase 3 stays dormant, so small temporary differe
 
 ##### ETH-in-transit budget
 
-When rebalancing requests a withdrawal, that ETH leaves `moduleStake` at once, but it reaches an under-target operator only after it is deposited again — after the CL withdrawal queue, the `WithdrawalVault`, an AccountingOracle report and the Lido buffer. This takes one to several days, i.e. many WO reports. If the targets were computed from `moduleStake` alone, each of those reports would see a smaller module and smaller targets, and rebalancing would keep withdrawing from operators it has already reduced.
+When rebalancing requests a withdrawal, that ETH leaves `moduleStake` at once, but it reaches an under-target operator only after it is deposited again — after the CL exit churn and withdrawal delay, the `WithdrawalVault`, an AccountingOracle report and the Lido buffer. This takes one to several days, i.e. many WO reports. If the targets were computed from `moduleStake` alone, each of those reports would see a smaller module and smaller targets, and rebalancing would keep withdrawing from operators it has already reduced.
 
 Phase 3 therefore keeps the ETH in transit in the targets, and also caps it with a CMC-set limit:
 
 ```
-ethInTransit = inFlightAll              // all balance requested for withdrawal and not yet withdrawn
-             + withdrawalVaultBalance
-             + elRewardsVaultBalance
-             + bufferedEther            // Lido buffer, including the withdrawals reserve
-             − unfinalizedStETH
+ethInTransit = depositableEther                      // Lido.getDepositableEther(): deposits reserve + unreserved buffer
+             + max(0, inFlightAll                    // all balance requested for withdrawal and not yet withdrawn
+                    + withdrawalVaultBalance
+                    + elRewardsVaultBalance
+                    − (unfinalizedStETH − withdrawalsReserve))  // WQ demand the buffer does not cover yet
 
-x = max(0, ethInTransit)
-(_, allocatedNew, _)   = StakingRouter.getDepositAllocations(x, false)  // predeposits to free keys
-(_, allocatedTopUp, _) = StakingRouter.getDepositAllocations(x, true)   // top-ups
+(_, allocatedNew, _)   = StakingRouter.getDepositAllocations(ethInTransit, false)  // initial 32 ETH deposits to new keys
+(_, allocatedTopUp, _) = StakingRouter.getDepositAllocations(ethInTransit, true)   // top-ups
 moduleInTransit = max(allocatedNew[CMv2 module index], allocatedTopUp[CMv2 module index])
 
 rebalancingBudget = min(ACTIVE_REBALANCING_RATE_LIMIT,
@@ -296,8 +295,9 @@ rebalancingBudget = min(ACTIVE_REBALANCING_RATE_LIMIT,
 
 - **`inFlightAll`** counts every withdrawal requested earlier and not yet withdrawn, from all four sources and by the per-validator rules of [In-flight withdrawals](#in-flight-withdrawals), but **without the horizon `T`**: a request counts however late it is expected to arrive. It also includes the requests added by Phases 1 and 2 of this report.
 - **When computed.** `ethInTransit`, `moduleInTransit` and `rebalancingBudget` are computed once, at the start of Phase 3, after Phases 1 and 2 have added their requests, at the same moment the targets are fixed (see the stopping condition below). Phases 1 and 2 do not use them.
-- **Module split.** The Oracle splits `max(0, ethInTransit)` across modules with the `StakingRouter` view `getDepositAllocations`, called at the reference block, once with `false` and once with `true`, and takes the larger CMv2 entry as `moduleInTransit`.
-- **WQ first.** ETH that finalizes the WQ does not return to the modules, so `unfinalizedStETH` is subtracted. If `ethInTransit` is negative, `moduleInTransit` is `0` and the full budget is available: the withdrawn stake goes to the WQ and the module really shrinks.
+- **Module split.** The Oracle splits `ethInTransit` across modules with the `StakingRouter` view `getDepositAllocations`, called at the reference block, once with `false` and once with `true`, and takes the larger CMv2 entry as `moduleInTransit`.
+- **Deposits reserve first.** Lido fills the [deposits reserve](./lip-35.md#deposit-reserve) before it covers the WQ, so the depositable buffer always goes to the modules. Of the ETH still to arrive, only the part above the WQ demand the buffer does not cover yet returns to the modules; ETH that finalizes the WQ does not. The Oracle does not model the reserve being refilled on later AccountingOracle reports, so `moduleInTransit` can be lower than what CMv2 actually receives. Since `ethInTransit` is at least the depositable buffer, `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT` must be set above the deposits reserve target, or Phase 3 never runs.
+- **Stuck buffer.** `ethInTransit` also counts new stake waiting in the buffer. If the buffer cannot be deposited, for example because the modules have no free keys, the budget shrinks and Phase 3 can stop. This is intended: more withdrawals would only add to the stuck buffer.
 - **Pending deposits** are already counted in `currentStake`, so each withdrawn ETH is counted exactly once on its way back: in `moduleInTransit` until it is deposited, then in `currentStake`.
 - **Grace period.** `moduleInTransit` is counted in full, even though part of it may be deposited to operators inside the grace period. This can only raise the targets of participating operators, so it never adds withdrawals.
 
@@ -669,7 +669,7 @@ This release **adds the following keys** to the contract: the iterator parameter
 | `ACTIVE_REBALANCING_OPERATOR_EXCESS_BP`  | uint (bp)     | —       | Operator-level trigger: `currentStake` over `targetStake` as a share of `targetStake`.                                                                    |
 | `ACTIVE_REBALANCING_MODULE_EXCESS_BP`    | uint (bp)     | —       | Module-level trigger: the sum of over-target stake across all operators as a share of total module stake.                                                 |
 | `ACTIVE_REBALANCING_GRACE_PERIOD_EPOCHS` | uint (epochs) | —       | Epochs since the operator's first validator `activation_epoch` before it counts toward `moduleStake`/`moduleTotalWeight` and participates in rebalancing. |
-| `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT` | uint (ETH) | —       | Max ETH in transit across the protocol up to which Phase 3 may add withdrawals.                                                                           |
+| `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT`  | uint (ETH)    | —       | Max ETH in transit across the protocol up to which Phase 3 may add withdrawals.                                                                           |
 
 #### EasyTrack factories
 
@@ -692,7 +692,7 @@ A new contract is **added** that lets the CM Committee ([CMC](lip-33.md#cmc)) up
 | `ACTIVE_REBALANCING_OPERATOR_EXCESS_BP`  | uint (bp)     | `MIN_VALUE` ≤ value ≤ `MAX_VALUE` | Lower bound keeps small deviations from triggering rebalancing.                                          |
 | `ACTIVE_REBALANCING_MODULE_EXCESS_BP`    | uint (bp)     | `MIN_VALUE` ≤ value ≤ `MAX_VALUE` | Lower bound keeps small deviations from triggering rebalancing.                                          |
 | `ACTIVE_REBALANCING_GRACE_PERIOD_EPOCHS` | uint (epochs) | `MIN_VALUE` ≤ value ≤ `MAX_VALUE` | Lower bound protects newly onboarded operators; upper bound limits how long an operator can stay exempt. |
-| `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT` | uint (ETH) | `MIN_VALUE` ≤ value ≤ `MAX_VALUE` | Upper bound limits how much ETH can be in transit. |
+| `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT`  | uint (ETH)    | `MIN_VALUE` ≤ value ≤ `MAX_VALUE` | Upper bound limits how far rebalancing can push the ETH in transit.                                      |
 
 ### Triggerable Withdrawals Bus Bot
 
@@ -716,9 +716,10 @@ The bot is a convenience, not a trust assumption: `processWithdrawalIntents` sta
 - **Migration safety.** The explicit `ACTIVE_REBALANCING_ENABLED` switch ensures active rebalancing cannot interfere with migration sequencing.
 - **Active rebalancing: known limitations.** The Oracle models only how the ETH in transit is split across modules, not which CMv2 operators receive it, and it assumes the `StakingRouter` allocation does not change before the ETH is deposited. The following effects are accepted, bounded by the [ETH-in-transit budget](#eth-in-transit-budget), and mitigated manually by the CMC through the rebalancing parameters:
   - **Allocation drift.** If the WQ, the module shares or the module limits change before the ETH is deposited, less of it reaches CMv2 than `moduleInTransit` predicted. Once that ETH leaves transit, the targets drop and rebalancing can withdraw again from operators it has already reduced.
+  - **Stake leaving CMv2.** The `StakingRouter` deposits into the least-filled modules first, up to their share limits, so ETH withdrawn from CMv2 can go to other modules. `moduleInTransit` predicts this, so the targets drop with the module, and Phase 3 keeps reducing over-target operators until the module shrinks to the level of its under-filled operators.
   - **Recipient capacity.** The Oracle does not check that the under-target operators can take more stake (free keys, top-up headroom, the top-up allocation flag of [LIP-33](./lip-33.md#top-up-allocation-switch), a target limit). A Node Operator can reduce its capacity at any time. Stake withdrawn for an operator without capacity is deposited back to other operators, often the ones it was taken from, and the cycle repeats once per round trip of the ETH while the deviation persists.
   - **Migration consolidations.** Consolidations from CMv1 to CMv2 place stake on the operator chosen for the migration, not by weight, and move the external stake of a group onto one sub-operator. Phase 3 SHOULD stay disabled until the migration ends.
-- **Weight and stake manipulation.** A Node Operator can change the inputs of Phase 3 on its own: raise its weight right before a WO `refSlot` and lower it afterwards (fee discount and bonding ratio changes apply to the weight immediately; see [LIP-42](./lip-42.md)), lock LDO to boost the weight of its whole `OperatorGroup`, or change its group's external stake by exiting CMv1 validators. Each change can make other operators over-target and cost them stake and rewards during the exit and deposit queues, plus EIP-7002 fees paid by the protocol. Operators whose weight does not yet reflect slashing or strikes are a similar case. The [ETH-in-transit budget](#eth-in-transit-budget) limits both how much each report withdraws and how much can be in transit before earlier withdrawals are redeposited, so repeated changes cannot add withdrawals faster than the ETH returns. The CMC can stop rebalancing at any moment through the [Active rebalancing config proxy](#active-rebalancing-config-proxy): switch `ACTIVE_REBALANCING_ENABLED` off, lower `ACTIVE_REBALANCING_RATE_LIMIT` or `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT`, or raise the thresholds. This stops a malicious manipulation as soon as it is detected; the operator is then addressed through the usual CMC and DAO procedures.
+- **Weight and stake manipulation.** A Node Operator can change the inputs of Phase 3 on its own: raise its weight right before a WO `refSlot` and lower it afterwards (fee discount and bonding ratio changes apply to the weight immediately; see [LIP-42](./lip-42.md#stake-allocation-weight-manipulation-via-cancelled-requests)), lock LDO to boost the weight of its whole `OperatorGroup`, or change its group's external stake by exiting CMv1 validators. Each change can make other operators over-target and cost them stake and rewards during the exit and deposit queues, plus EIP-7002 fees paid by the protocol. Operators whose weight does not yet reflect slashing or strikes are a similar case. The [ETH-in-transit budget](#eth-in-transit-budget) limits both how much each report withdraws and how much can be in transit before earlier withdrawals are redeposited, so repeated changes cannot add withdrawals faster than the ETH returns. The CMC can stop new rebalancing requests at any moment through the [Active rebalancing config proxy](#active-rebalancing-config-proxy): switch `ACTIVE_REBALANCING_ENABLED` off, lower `ACTIVE_REBALANCING_RATE_LIMIT` or `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT`, or raise the thresholds. This stops a malicious manipulation as soon as it is detected. Rebalancing intents already queued in the `TriggerableWithdrawalsBus` still execute, unless the DAO clears the whole queue (see [Clearing the queue](#clearing-the-queue)). The operator is then addressed through the usual CMC and DAO procedures, such as the [General Delayed Penalty](./lip-33.md#general-penalty-with-confirmation).
 - **Grace period.** Excluding new operators from the rebalancing calculation entirely (no contribution to `moduleStake`/`moduleTotalWeight`, not ranked, not targeted) prevents them from inducing immediate rebalancing pressure right after onboarding. Residual risk: a drained operator can be re-onboarded under a fresh Node Operator id and re-receive stake through normal deposit allocation while immune to rebalancing for the grace window. This requires CMC to add the new Node Operator to an `OperatorGroup` via Easy Track (see [LIP-33](./lip-33.md#operator-addition-to-operatorgroup)) and is further bounded by the [ETH-in-transit budget](#eth-in-transit-budget): at most `ACTIVE_REBALANCING_RATE_LIMIT` per report and at most `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT` in transit.
 
 ## Failure Modes
