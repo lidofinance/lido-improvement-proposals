@@ -98,7 +98,7 @@ Each staking module whose node operators register gets its own PQ registration a
 |---|---|---|
 | Community Staking Module, `0x01` withdrawal credentials | 32 ETH | Keeps today's sweep above 32 ETH |
 | Community Staking Module, `0x02` withdrawal credentials | 2048 ETH | Keeps the bond-to-stake ratio |
-| Curated Module v2 | 8192 ETH | Maximum effective balance of [EIP-8558][eip-8558] |
+| Curated Module v2 | 8192 ETH | Maximum effective balance of [EIP-8561][eip-8561] |
 
 ```solidity
 struct PQRegistration {
@@ -410,7 +410,7 @@ The upgrades do not change any existing storage layout. `WithdrawalVault` gets t
 
 **Why an adapter, and no PQ material in the staking module.** The format of the PQ material belongs to Ethereum's specifications, so this LIP keeps it out of the staking modules' storage and out of the adapter's interface. The adapter needs only what the staking module already returns: the owner address, the keys and the number of deposited keys. So the staking modules stay as they are, and the DAO can replace an adapter without upgrading a staking module. The cost is that no Lido contract holds a validator's PQ material (see [Known Issues](#known-issues)).
 
-**Why the adapter sets the sweep threshold.** The sweep threshold decides how much stake a validator can hold after the migration fork. Where a bond covers a fixed amount of stake per validator, a higher threshold would raise the stake per unit of bond. A threshold of 32 ETH keeps today's sweep above 32 ETH for `0x01` validators, and 2048 ETH keeps the bond-to-stake ratio of `0x02` validators. 8192 ETH is the maximum effective balance of [EIP-8558][eip-8558].
+**Why the adapter sets the sweep threshold.** The sweep threshold decides how much stake a validator can hold after the migration fork. Where a bond covers a fixed amount of stake per validator, a higher threshold would raise the stake per unit of bond. A threshold of 32 ETH keeps today's sweep above 32 ETH for `0x01` validators, and 2048 ETH keeps the bond-to-stake ratio of `0x02` validators. 8192 ETH is the maximum effective balance of [EIP-8561][eip-8561].
 
 **Why the adapter checks only that a key is deposited.** The check stops a node operator from registering for a validator whose BLS public key it uploaded as its own key without a deposit, since every validator of the staking modules has the same withdrawal address. Whether a validator has exited is left to the node operator, who pays the fee for an ignored request. So the adapter needs no exit accounting, and this LIP does not depend on [LIP-42][lip-42].
 
@@ -499,7 +499,7 @@ A request is ignored, for example, when the consensus layer processes it before 
 
 **Normative.** An implementation of this LIP needs these documents.
 
-- [EIP-8483: Post-Quantum Material Registration][eip-8483] (Draft, open pull request EIPs#12927, at `93d91e25`)
+- [EIP-8483: Post-Quantum Material Registration][eip-8483] (Draft, at `f34250ba`)
 - [consensus-specs, `specs/heze`][cs-heze] (unstable specification without a fork epoch, at `e3aeb836`)
 - [sys-asm#62: registration contracts][sys-asm-main] (open pull request, at `bc5fa024`)
 - [LIP-30: Triggerable Withdrawals Framework][lip-30]
@@ -510,6 +510,7 @@ A request is ignored, for example, when the consensus layer processes it before 
 
 - [consensus-specs, `pq-orbit` branch, `specs/_features/pq`][pq-branch] (migration fork, work-in-progress draft, at `eda0e51e`)
 - [EIP-8558: Post-Quantum Orbit Consensus][eip-8558] (Draft, at `92808c50`)
+- [EIP-8561: Raise Maximum Effective Balance to 8192 ETH][eip-8561] (Draft, at `7dcb5d6f`)
 - [LIP-42: Curated Module v2 Phase 2. ValMart][lip-42]
 - [LIP-47: PQ Material Registration for stVaults][lip-47]
 
@@ -520,15 +521,16 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 <!-- Pinned versions of the sources. A new version of a source changes only the hashes in this block and in Links. -->
 
 [eip-7251]: https://eips.ethereum.org/EIPS/eip-7251
-[eip-8483]: https://github.com/ethereum/EIPs/blob/93d91e25ceee9477516b06cf3d06ea48c583279f/EIPS/eip-8483.md
-[eip-8483-abstract]: https://github.com/ethereum/EIPs/blob/93d91e25ceee9477516b06cf3d06ea48c583279f/EIPS/eip-8483.md#abstract
-[eip-8483-replacing]: https://github.com/ethereum/EIPs/blob/93d91e25ceee9477516b06cf3d06ea48c583279f/EIPS/eip-8483.md#replacing-instead-of-dropping-existing-registrations
-[eip-8483-authorization-by-source-address]: https://github.com/ethereum/EIPs/blob/93d91e25ceee9477516b06cf3d06ea48c583279f/EIPS/eip-8483.md#authorization-by-source-address
-[eip-8483-ignored-requests]: https://github.com/ethereum/EIPs/blob/93d91e25ceee9477516b06cf3d06ea48c583279f/EIPS/eip-8483.md#ignored-requests
-[eip-8483-public-pq-material]: https://github.com/ethereum/EIPs/blob/93d91e25ceee9477516b06cf3d06ea48c583279f/EIPS/eip-8483.md#public-pq-material
-[eip-8483-requests-queued-before-activation]: https://github.com/ethereum/EIPs/blob/93d91e25ceee9477516b06cf3d06ea48c583279f/EIPS/eip-8483.md#requests-queued-before-activation
-[eip-8483-system-call]: https://github.com/ethereum/EIPs/blob/93d91e25ceee9477516b06cf3d06ea48c583279f/EIPS/eip-8483.md#system-call
+[eip-8483]: https://github.com/ethereum/EIPs/blob/f34250ba80bf6779e66a9784fde3b0782b5b5b31/EIPS/eip-8483.md
+[eip-8483-abstract]: https://github.com/ethereum/EIPs/blob/f34250ba80bf6779e66a9784fde3b0782b5b5b31/EIPS/eip-8483.md#abstract
+[eip-8483-replacing]: https://github.com/ethereum/EIPs/blob/f34250ba80bf6779e66a9784fde3b0782b5b5b31/EIPS/eip-8483.md#replacing-instead-of-dropping-existing-registrations
+[eip-8483-authorization-by-source-address]: https://github.com/ethereum/EIPs/blob/f34250ba80bf6779e66a9784fde3b0782b5b5b31/EIPS/eip-8483.md#authorization-by-source-address
+[eip-8483-ignored-requests]: https://github.com/ethereum/EIPs/blob/f34250ba80bf6779e66a9784fde3b0782b5b5b31/EIPS/eip-8483.md#ignored-requests
+[eip-8483-public-pq-material]: https://github.com/ethereum/EIPs/blob/f34250ba80bf6779e66a9784fde3b0782b5b5b31/EIPS/eip-8483.md#public-pq-material
+[eip-8483-requests-queued-before-activation]: https://github.com/ethereum/EIPs/blob/f34250ba80bf6779e66a9784fde3b0782b5b5b31/EIPS/eip-8483.md#requests-queued-before-activation
+[eip-8483-system-call]: https://github.com/ethereum/EIPs/blob/f34250ba80bf6779e66a9784fde3b0782b5b5b31/EIPS/eip-8483.md#system-call
 [eip-8558]: https://github.com/ethereum/EIPs/blob/92808c5065daa5690cd46c1e6973bd30e8ae6be2/EIPS/eip-8558.md
+[eip-8561]: https://github.com/ethereum/EIPs/blob/7dcb5d6f9035d9b0316f1c62680096a52b712fac/EIPS/eip-8561.md
 [eip-8558-maximum-effective-balance]: https://github.com/ethereum/EIPs/blob/92808c5065daa5690cd46c1e6973bd30e8ae6be2/EIPS/eip-8558.md#maximum-effective-balance
 [cs-heze]: https://github.com/ethereum/consensus-specs/tree/e3aeb8367cc99299cb931916b45c4699eda37c9c/specs/heze
 [cs-validator-request]: https://github.com/ethereum/consensus-specs/blob/e3aeb8367cc99299cb931916b45c4699eda37c9c/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request
