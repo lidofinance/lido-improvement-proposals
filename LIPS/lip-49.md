@@ -53,7 +53,7 @@ The registry fills in two steps (Figure 1):
 1. **Before the migration fork.** Once the consensus layer holds PQ registrations, the prover proves the registration of each registered Lido validator against the beacon state, and proves it again when it changes. The registry stores its leanXMSS public key. If the validator then initiates an exit or becomes the source of an EIP-7251 consolidation, the prover proves it, and the registry removes the key. The freeze of [LIP-46][lip-46] stops the changes before the fork and leaves the prover time to finish.
 2. **After the migration fork.** For a Lido validator whose registered key the registry does not hold, the prover proves its validator record before the fork and after it, and the registry stores the key. For a validator that has its legacy key, the proof removes any key stored before the fork.
 
-![The proof and read flows. The prover, the existing tool, calls processRegistrationProof and processExitProof on PreForkKeysVerifier before the migration fork, and processValidatorProof on PostForkKeysVerifier after it. Both verifiers read beacon block roots from the EIP-4788 contract and BLS public keys from the staking modules, and call setKey and removeKey on CommonKeysRegistry. Consumers read the registry with getKey, getKeyRef and isKeyUsed.](./assets/lip-49/proof_flows.png)
+![The proof and read flows. The prover, the existing tool, calls processRegistrationProof and processExitProof on PreForkKeysVerifier before the migration fork, and processValidatorProof on PostForkKeysVerifier after it. Both verifiers read beacon block roots from the EIP-4788 contract and BLS public keys from the staking modules, and call setKey and removeKey on CommonKeysRegistry. Consumers read the registry with getKey, getKeys, getModuleKey, getModuleKeys, getKeyRef and isKeyUsed.](./assets/lip-49/proof_flows.png)
 
 *Figure 1. Proof and read flows.*
 
@@ -76,6 +76,8 @@ The registry keeps two maps:
 
 A leanXMSS public key belongs to at most one key reference. A key reference has at most one leanXMSS public key.
 
+The registry also caches a map from a staking module's address to its ID in `StakingRouter`. A staking module does not know its ID, so it reads its own keys with `getModuleKey` and `getModuleKeys`, which take the ID from the map by `msg.sender`, and revert for any other caller. Anyone can call `syncModules` to cache a staking module that `StakingRouter` added later.
+
 The registry checks no proofs. It takes keys from a contract that holds `VERIFIER_ROLE`, as a staking module takes reports from its `Verifier` ([LIP-33][lip-33]).
 
 ```solidity
@@ -94,6 +96,23 @@ function removeKey(KeyRef calldata ref) external;
 
 /// @return leanXMSS public key of the key, or empty bytes if none is proven
 function getKey(KeyRef calldata ref) external view returns (bytes memory);
+
+/// @return keys leanXMSS public keys of `keysCount` keys of the node operator from `startIndex`,
+///         40 bytes each, in key order. A key with no leanXMSS public key gets 40 zero bytes.
+function getKeys(uint256 moduleId, uint256 nodeOperatorId, uint256 startIndex, uint256 keysCount)
+    external view returns (bytes memory keys);
+
+/// @notice Caches the addresses of the staking modules that StakingRouter holds and the registry does not.
+///         Permissionless: StakingRouter never changes the address of a module.
+function syncModules() external;
+
+/// @return leanXMSS public key of a key of the calling staking module, or empty bytes if none is proven.
+///         Reverts if the caller is not a cached staking module.
+function getModuleKey(uint256 nodeOperatorId, uint256 keyIndex) external view returns (bytes memory);
+
+/// @return keys As `getKeys`, for the calling staking module. Reverts if the caller is not a cached staking module.
+function getModuleKeys(uint256 nodeOperatorId, uint256 startIndex, uint256 keysCount)
+    external view returns (bytes memory keys);
 
 /// @return Key reference that uses the leanXMSS public key, or zero if none
 function getKeyRef(bytes calldata leanXMSSKey) external view returns (bytes32);
@@ -169,7 +188,6 @@ Both functions revert for a recent block before `FIRST_SUPPORTED_SLOT` or at or 
 `processRegistrationProof` also checks that:
 
 - The registration belongs to the validator.
-- The registration was written at or before the finalized checkpoint of the proven state. The migration fork drops a registration written later ([consensus-specs, Izar, `remove_unfinalized_pq_registrations`][izar-remove-unfinalized]).
 - The registration was written after the one that the verifier last proved for the key reference.
 
 The same proof covers both kinds of entry. If the entry registers the validator for itself, its `target_index` is the validator's own index, and the verifier sets the first 40 bytes of its PQ material as the key's leanXMSS public key in the registry. If a fork-consolidation overwrote the entry, its `target_index` is another validator and its PQ material is empty ([consensus-specs, Heze, `process_validator_pq_registration_request`][heze-registration-request]), and the verifier removes the key's leanXMSS public key from the registry, if it holds one. Either way, the verifier records the slot of the entry for the key reference.
@@ -200,20 +218,20 @@ function processValidatorProof(ProcessValidatorInput calldata data) external;
 
 The recent block is at or after `MIGRATION_FORK_SLOT`. The block before the fork is at or after `FIRST_SUPPORTED_SLOT` and before `MIGRATION_FORK_SLOT`. `processValidatorProof` also checks that the record after the fork is the validator at the same index. The migration fork keeps every validator at its index, so the index links the two records.
 
-If the record after the fork holds the legacy key of the BLS public key, the verifier removes the key's leanXMSS public key from the registry. Otherwise, it sets the record's public key as the key's leanXMSS public key in the registry.
+The verifier computes the legacy key from the BLS public key of the record before the fork ([consensus-specs, Izar, `compute_legacy_xmss_pubkey`][izar-legacy-xmss-pubkey]). If the record after the fork holds it, the verifier removes the key's leanXMSS public key from the registry. Otherwise, it sets the record's public key as the key's leanXMSS public key in the registry.
 
 ### Prover
 
 The existing prover tool gets one new proof type for each proof function of the verifiers.
 
 1. Once the consensus layer holds PQ registrations, the registry and the pre-fork verifier are deployed ([Deployment](#deployment)).
-2. Until the freeze, the prover calls `processRegistrationProof` for every key whose validator has a finalized registration, and again whenever that registration changes. After the freeze, it proves the registrations it has not proven yet.
+2. Until the freeze, the prover calls `processRegistrationProof` for every key whose validator has a registration, and again whenever that registration changes. After the freeze, it proves the registrations it has not proven yet.
 3. Until the migration fork, the prover calls `processExitProof` for every key in the registry whose validator has initiated an exit or become the source of an EIP-7251 consolidation.
 4. After the migration fork, the prover calls `processValidatorProof` for every key whose record holds a registered key that the registry does not hold, and for every key that the registry holds while its record holds the legacy key.
 
 ### Consumers
 
-After the migration fork, a consumer gets a validator's leanXMSS public key with `getKey`. If the registry holds no key, the validator has its legacy key, which the consumer computes from the BLS public key that the staking module stores. The consumer builds the 48-byte field of an execution layer request from 8 zero bytes and the key. A CL proof verifier gets the key reference of a proven validator record with `getKeyRef`.
+After the migration fork, a consumer gets a validator's leanXMSS public key with `getKey`, or the keys of a node operator with `getKeys`. If the registry holds no key, the validator has its legacy key, which the consumer computes from the BLS public key that the staking module stores. The consumer builds the 48-byte field of an execution layer request from 8 zero bytes and the key. A CL proof verifier gets the key reference of a proven validator record with `getKeyRef`. A staking module reads its own keys with `getModuleKey` and `getModuleKeys`.
 
 How triggerable exits, `ConsolidationGateway`, top-ups and the CL proof verifiers use the registry is the subject of future LIPs.
 
@@ -226,7 +244,7 @@ Once the consensus layer holds PQ registrations, a deployer deploys:
 1. The registry, behind an `OssifiableProxy` whose admin is the Aragon Agent.
 2. The pre-fork verifier, with `FIRST_SUPPORTED_SLOT` at the first slot of the fork that adds PQ registrations.
 
-The registry is initialized with `VERIFIER_ROLE` for the pre-fork verifier, and every contract with the roles of [Roles](#roles). Once the migration fork is specified, the post-fork verifier is deployed, and a DAO vote grants it `VERIFIER_ROLE`. Any later change, such as a new verifier, also takes a DAO vote.
+The registry is initialized with `VERIFIER_ROLE` for the pre-fork verifier, and every contract with the roles of [Roles](#roles). The deployer then calls `syncModules`. Once the migration fork is specified, the post-fork verifier is deployed, and a DAO vote grants it `VERIFIER_ROLE`. Any later change, such as a new verifier, also takes a DAO vote.
 
 ### Roles
 
@@ -260,6 +278,8 @@ The pre-fork verifier stops at the migration fork on its own, so its role needs 
 
 **Why two verifiers.** The proofs before and after the migration fork read containers of different forks and check different data, and each verifier is retired on its own schedule.
 
+**Why the registry caches module addresses.** A staking module does not know its ID, which `StakingRouter` assigns. `StakingRouter` never changes a module's address and never reuses an ID, so a cached entry never goes stale, and a module can read its keys by `msg.sender` without an ID.
+
 **Why the key reference, and not the BLS public key.** A key reference needs no BLS public key, so the registry treats the keys of validators deposited after the migration fork the same way. Consumers already address keys by staking module, node operator and index.
 
 **Why the reverse map lists the used keys.** The consensus layer already keeps leanXMSS public keys unique. What Lido needs is the way back from a key to the key reference, for the CL proof verifiers. The same map answers whether a Lido validator uses a key.
@@ -276,7 +296,8 @@ The registry is correct only if these assumptions hold:
 - The generalized indices match the containers of the proven state.
 - Only a contract that checks proofs as this LIP describes holds `VERIFIER_ROLE`.
 - `historical_summaries` of a state after the migration fork commits to the states before it.
-- A deposited key never moves to another index, and staking module IDs and node operator IDs are never reused. Otherwise a key reference would point to another key.
+- The EVM computes the legacy key as the consensus layer derives it.
+- A deposited key never moves to another index, a staking module ID always points to the same module address, and staking module IDs and node operator IDs are never reused. Otherwise a key reference would point to another key.
 - No two deposited keys have the same BLS public key.
 
 ### Permissionless proofs
@@ -292,7 +313,7 @@ A caller can only store a key early, from a state before a later change. A regis
 ## Known Issues
 
 - **New keys after the migration fork.** How a staking module writes a new key to the registry, at upload or at deposit, is the subject of future LIPs. After the fork, a deposit must name a leanXMSS public key: one that names a BLS public key is ignored, and its amount is not credited ([consensus-specs, Izar, `process_deposit_request`][izar-deposit-request]).
-- **Computing legacy keys.** This LIP assumes that a contract can compute the legacy key from the BLS public key. The migration fork derives it with SHAKE256 ([consensus-specs, Izar, `compute_legacy_xmss_pubkey`][izar-legacy-xmss-pubkey]), which the EVM has no opcode for. How the staking modules use legacy keys, including in the duplicate check, is the subject of future LIPs.
+- **Computing legacy keys.** The post-fork verifier and the consumers compute legacy keys. The migration fork derives them with SHAKE256 ([consensus-specs, Izar, `compute_legacy_xmss_pubkey`][izar-legacy-xmss-pubkey]), which the EVM has no opcode for. Core developers plan either a SHAKE256 precompile or a derivation with keccak256 instead, and this LIP needs one of them. How the staking modules use legacy keys, including in the duplicate check, is the subject of future LIPs.
 - **Staking modules without `BaseModule`.** The verifiers read keys only through `BaseModule`. Validators of other staking modules are expected to exit or be consolidated before the migration fork.
 - **stVaults are out of scope.** A `StakingVault` is the withdrawal address of its validators ([LIP-47][lip-47]).
 
@@ -327,7 +348,6 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 [heze-registration-request]: https://github.com/ethereum/consensus-specs/blob/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request
 [izar-compute-validators]: https://github.com/ethereum/consensus-specs/blob/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/izar/fork.md#new-compute_validators
 [izar-consolidation-targets]: https://github.com/ethereum/consensus-specs/blob/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/izar/fork.md#new-get_consolidation_targets
-[izar-remove-unfinalized]: https://github.com/ethereum/consensus-specs/blob/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/izar/fork.md#new-remove_unfinalized_pq_registrations
 [izar-legacy-pubkey]: https://github.com/ethereum/consensus-specs/blob/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/izar/beacon-chain.md#new-is_legacy_pubkey
 [izar-legacy-xmss-pubkey]: https://github.com/ethereum/consensus-specs/blob/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/izar/beacon-chain.md#new-compute_legacy_xmss_pubkey
 [izar-deposit-request]: https://github.com/ethereum/consensus-specs/blob/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/izar/beacon-chain.md#modified-process_deposit_request
