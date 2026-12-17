@@ -336,7 +336,7 @@ On submission the WO decodes each record into a `WithdrawalIntent` struct — a 
 **Key resolution.** A record does not carry the validator pubkey. The WO resolves it on-chain from the record's `(moduleId, nodeOpId, keyIndex)` by reading the module's `getSigningKeys(nodeOpId, keyIndex, 1)`. Since `getSigningKeys` also returns keys that were added but never deposited, the WO **MUST check that the key is deposited** before it queues the intent:
 
 - NOR and SDVT return `(pubkeys, signatures, used)` from `getSigningKeys`, where `used` marks a deposited key, so the WO takes the flag from the same call;
-- CSM, CSM 0x02 and CMv2 return only the pubkeys; the WO compares `keyIndex` with the module's `getNodeOperatorTotalDepositedKeys(nodeOpId)`, a view these modules get in the same upgrade as [LIP-42](./lip-42.md);
+- CSM, CSM 0x02 and CMv2 return only the pubkeys; the WO compares `keyIndex` with the module's `getNodeOperatorTotalDepositedKeys(nodeOpId)`;
 - if the key is not deposited, the whole call reverts with `KeyNotDeposited(moduleAddress, nodeOpId, keyIndex)`, where `moduleAddress` is the address of the record's module.
 
 See [Security Considerations](#security-considerations) for the attack it prevents.
