@@ -61,7 +61,7 @@ This LIP uses these terms:
 
 - **Key reference.** `keccak256(abi.encode(moduleId, nodeOperatorId, keyIndex))`, where `moduleId` is the staking module's ID in `StakingRouter` and `keyIndex` is the index of the key in the node operator's key list.
 - **leanXMSS public key.** The 40-byte public key that replaces a validator's BLS public key at the migration fork.
-- **Legacy key.** The leanXMSS public key that the migration fork derives from the BLS public key of a validator without a registration ([consensus-specs, Izar, `compute_legacy_xmss_pubkey`][izar-legacy-xmss-pubkey]).
+- **Legacy key.** The leanXMSS public key that the migration fork derives from the BLS public key of a validator without a registration: `keccak256(BLS public key ‖ 0x00)`, padded with 8 zero bytes to 40 bytes ([consensus-specs, Izar, `compute_legacy_xmss_pubkey`][izar-legacy-xmss-pubkey]).
 - **Freeze.** The pause of the PQ registration gateway and adapters before the migration fork ([LIP-46][lip-46]).
 - **Migration fork.** The fork that moves validator signatures from BLS to post-quantum signatures, Izar in the consensus specifications.
 
@@ -296,7 +296,7 @@ The registry is correct only if these assumptions hold:
 - The generalized indices match the containers of the proven state.
 - Only a contract that checks proofs as this LIP describes holds `VERIFIER_ROLE`.
 - `historical_summaries` of a state after the migration fork commits to the states before it.
-- The EVM computes the legacy key as the consensus layer derives it.
+- The migration fork derives legacy keys with keccak256, as the post-fork verifier computes them.
 - A deposited key never moves to another index, a staking module ID always points to the same module address, and staking module IDs and node operator IDs are never reused. Otherwise a key reference would point to another key.
 - No two deposited keys have the same BLS public key.
 
@@ -313,7 +313,7 @@ A caller can only store a key early, from a state before a later change. A regis
 ## Known Issues
 
 - **New keys after the migration fork.** How a staking module writes a new key to the registry, at upload or at deposit, is the subject of future LIPs. After the fork, a deposit must name a leanXMSS public key: one that names a BLS public key is ignored, and its amount is not credited ([consensus-specs, Izar, `process_deposit_request`][izar-deposit-request]).
-- **Computing legacy keys.** The post-fork verifier and the consumers compute legacy keys. The migration fork derives them with SHAKE256 ([consensus-specs, Izar, `compute_legacy_xmss_pubkey`][izar-legacy-xmss-pubkey]), which the EVM has no opcode for. Core developers plan either a SHAKE256 precompile or a derivation with keccak256 instead, and this LIP needs one of them. How the staking modules use legacy keys, including in the duplicate check, is the subject of future LIPs.
+- **Legacy keys in staking modules.** How the staking modules use legacy keys, including in the duplicate check, is the subject of future LIPs.
 - **Staking modules without `BaseModule`.** The verifiers read keys only through `BaseModule`. Validators of other staking modules are expected to exit or be consolidated before the migration fork.
 - **stVaults are out of scope.** A `StakingVault` is the withdrawal address of its validators ([LIP-47][lip-47]).
 
@@ -322,8 +322,8 @@ A caller can only store a key early, from a state before a later change. A regis
 **Normative.** An implementation of this LIP needs these documents.
 
 - [LIP-46: PQ Material Registration for Staking Modules][lip-46]
-- [consensus-specs, `specs/heze`][cs-heze] (unstable specification without a fork epoch, at `b157da78`)
-- [consensus-specs, `specs/izar`][cs-izar] (migration fork, unstable specification without a fork epoch, at `b157da78`)
+- [consensus-specs, `specs/heze`][cs-heze] (unstable specification without a fork epoch, at `df3fdce7`)
+- [consensus-specs, `specs/izar`][cs-izar] (migration fork, unstable specification without a fork epoch, at `df3fdce7`)
 - [EIP-4788: Beacon block root in the EVM][eip-4788]
 - [LIP-33: Community Staking Module v3 and Curated Module v2][lip-33]
 
@@ -343,14 +343,14 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 <!-- Pinned versions of the sources. A new version of a source changes only the hashes in this block and in Links. -->
 
 [eip-4788]: https://eips.ethereum.org/EIPS/eip-4788
-[cs-heze]: https://github.com/ethereum/consensus-specs/tree/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/heze
-[cs-izar]: https://github.com/ethereum/consensus-specs/tree/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/izar
-[heze-registration-request]: https://github.com/ethereum/consensus-specs/blob/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request
-[izar-compute-validators]: https://github.com/ethereum/consensus-specs/blob/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/izar/fork.md#new-compute_validators
-[izar-consolidation-targets]: https://github.com/ethereum/consensus-specs/blob/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/izar/fork.md#new-get_consolidation_targets
-[izar-legacy-pubkey]: https://github.com/ethereum/consensus-specs/blob/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/izar/beacon-chain.md#new-is_legacy_pubkey
-[izar-legacy-xmss-pubkey]: https://github.com/ethereum/consensus-specs/blob/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/izar/beacon-chain.md#new-compute_legacy_xmss_pubkey
-[izar-deposit-request]: https://github.com/ethereum/consensus-specs/blob/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/izar/beacon-chain.md#modified-process_deposit_request
+[cs-heze]: https://github.com/ethereum/consensus-specs/tree/df3fdce71266c5765127456f1ae0427447089067/specs/heze
+[cs-izar]: https://github.com/ethereum/consensus-specs/tree/df3fdce71266c5765127456f1ae0427447089067/specs/izar
+[heze-registration-request]: https://github.com/ethereum/consensus-specs/blob/df3fdce71266c5765127456f1ae0427447089067/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request
+[izar-compute-validators]: https://github.com/ethereum/consensus-specs/blob/df3fdce71266c5765127456f1ae0427447089067/specs/izar/fork.md#new-compute_validators
+[izar-consolidation-targets]: https://github.com/ethereum/consensus-specs/blob/df3fdce71266c5765127456f1ae0427447089067/specs/izar/fork.md#new-get_consolidation_targets
+[izar-legacy-pubkey]: https://github.com/ethereum/consensus-specs/blob/df3fdce71266c5765127456f1ae0427447089067/specs/izar/beacon-chain.md#new-is_legacy_pubkey
+[izar-legacy-xmss-pubkey]: https://github.com/ethereum/consensus-specs/blob/df3fdce71266c5765127456f1ae0427447089067/specs/izar/beacon-chain.md#new-compute_legacy_xmss_pubkey
+[izar-deposit-request]: https://github.com/ethereum/consensus-specs/blob/df3fdce71266c5765127456f1ae0427447089067/specs/izar/beacon-chain.md#modified-process_deposit_request
 [sm-verifier]: https://github.com/lidofinance/staking-modules/blob/dabbc41173d724c892df5c944161bbaf3d4c349c/src/Verifier.sol
 
 [lip-30]: ./lip-30.md
