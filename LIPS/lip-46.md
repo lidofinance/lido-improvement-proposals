@@ -328,13 +328,15 @@ event PQRegistrationRequestAdded(bytes indexed pubkey, bytes request);
 
 The event is in the ABI of `WithdrawalVault`.
 
-### CircuitBreaker
+### Freeze before the migration fork
 
-The DAO registers the gateway and every adapter in `CircuitBreaker` ([LIP-34][lip-34]) with the same pauser committee as `TriggerableWithdrawalsGateway`.
+A pauser committee that the DAO sets is the only pauser of the gateway and the adapters. Before the migration fork, the pauser committee pauses the gateway and every adapter with `pauseUntil`, at a time that a DAO vote sets. The pause lasts until after the migration fork.
+
+Only `WithdrawalVault` can send requests for the staking modules' validators, so the pause freezes their registrations. Once the consensus layer has processed the last queued Lido request and that block is finalized, a registration can change before the migration fork only by being removed, when its validator initiates an exit. Lido can then prove the registrations and store the leanXMSS public keys before the migration fork. How it does this is the subject of future LIPs.
 
 ### Roles
 
-The pause and resume roles of the gateway and of the adapters have the same holders as those of `TriggerableWithdrawalsGateway` ([LIP-30][lip-30], [LIP-34][lip-34]).
+The pauser committee holds `PAUSE_ROLE` of the gateway and of every adapter (see [Freeze before the migration fork](#freeze-before-the-migration-fork)). The Aragon Agent holds `RESUME_ROLE`, so only a DAO vote lifts a pause before it ends.
 
 **PQ registration gateway**
 
@@ -343,8 +345,8 @@ The pause and resume roles of the gateway and of the adapters have the same hold
 | `DEFAULT_ADMIN_ROLE` | Aragon Agent | Grant and revoke the other roles |
 | `ADD_PQ_REGISTRATION_REQUEST_ROLE` | Each PQ registration adapter | Call `addPQRegistrationRequests` |
 | `ADD_PQ_CONSOLIDATION_REQUEST_ROLE` | The fork-consolidation adapter | Call `addPQConsolidationRequests` |
-| `PAUSE_ROLE` | `CircuitBreaker`, Reseal Manager of Dual Governance | Pause the gateway |
-| `RESUME_ROLE` | Reseal Manager of Dual Governance | Resume the gateway |
+| `PAUSE_ROLE` | Pauser committee | Pause the gateway |
+| `RESUME_ROLE` | Aragon Agent | Resume the gateway |
 
 **PQ registration adapters and the fork-consolidation adapter**
 
@@ -352,8 +354,8 @@ The pause and resume roles of the gateway and of the adapters have the same hold
 |---|---|---|
 | `DEFAULT_ADMIN_ROLE` | Aragon Agent | Grant and revoke the other roles |
 | `REGISTER_FORK_CONSOLIDATION_ROLE` | Set by the DAO (fork-consolidation adapter only) | Call `registerForkConsolidations` |
-| `PAUSE_ROLE` | `CircuitBreaker`, Reseal Manager of Dual Governance | Pause the adapter |
-| `RESUME_ROLE` | Reseal Manager of Dual Governance | Resume the adapter |
+| `PAUSE_ROLE` | Pauser committee | Pause the adapter |
+| `RESUME_ROLE` | Aragon Agent | Resume the adapter |
 
 ### Off-chain components
 
@@ -443,7 +445,7 @@ Copying a request from the calldata does not help a third party. The consensus l
 
 A thief who holds a node operator's owner address or registrant can register their own PQ material for that node operator's validators. After the migration fork, the thief signs for those validators and can get them slashed, but cannot withdraw the stake. The thief cannot change the sweep threshold or send a fork-consolidation.
 
-If the registrant is stolen, the node operator sets a new registrant and registers again. If the owner address is stolen, the thief can do the same and the last request wins, so the node operator exits the validators. In the last blocks before the migration fork there is no time for that. How Lido handles registrations right before the migration fork is the subject of future LIPs (see [Known Issues](#known-issues)).
+If the registrant is stolen, the node operator sets a new registrant and registers again. If the owner address is stolen, the thief can do the same and the last request wins, so the node operator exits the validators. In the last blocks before the [freeze](#freeze-before-the-migration-fork) there is no time for that. After the freeze, nobody can change a Lido registration, including the thief.
 
 ### A holder of a gateway role
 
@@ -458,6 +460,10 @@ A node operator cannot send a fork-consolidation. A PQ registration adapter reac
 A holder of `REGISTER_FORK_CONSOLIDATION_ROLE` can consolidate any deposited key of the source staking modules into any deposited key of the target staking module. Such a fork-consolidation replaces the validator's own registration. A wrong one makes the validator exit at the migration fork or moves its stake to another node operator's validator. A node operator can replace a fork-consolidation of its own validator by registering PQ material for it, if its staking module has a PQ registration adapter. The pauser committee can pause the fork-consolidation adapter alone.
 
 A fork-consolidation is applied only if its target is registered for itself at the migration fork. The target stops being registered for itself when it initiates an exit, becomes the source of an EIP-7251 consolidation or gets a fork-consolidation of its own. Every validator consolidated into that target then exits at the migration fork as unregistered, unless the target or the validator is registered again before it ([EIP-8558, "Maximum Effective Balance"][eip-8558-maximum-effective-balance]).
+
+### The pauser committee
+
+The pauser committee can pause the gateway and the adapters for any duration. A pause long before the planned [freeze](#freeze-before-the-migration-fork) stops all registrations, and every validator without one exits at the migration fork. Only the Aragon Agent holds `RESUME_ROLE`, so lifting such a pause takes a DAO vote, and the DAO can revoke the committee's role.
 
 ### ETH flows
 
@@ -481,11 +487,11 @@ A request is ignored, for example, when the consensus layer processes it before 
 
 **An adapter is paused.** The node operators of that staking module, or the role holder for the fork-consolidation adapter, cannot send requests until the pause ends. The other adapters keep working. The adapter emits `Paused`, and resuming works as for the gateway below.
 
-**The gateway is paused shortly before the migration fork.** The pauser committee, or someone who controls it, pauses the gateway. While the gateway is paused, no validator of the staking modules can register or change its registration, and a validator with no registration at the migration fork exits. The gateway emits `Paused` with the duration of the pause. The Reseal Manager holds `RESUME_ROLE`, and resuming before the pause ends takes a DAO vote. Otherwise the pause ends after its duration, unless the Reseal Manager extends it.
+**The gateway is paused before the planned freeze.** The pauser committee, or someone who controls it, pauses the gateway early. While the gateway is paused, no validator of the staking modules can register or change its registration, and a validator with no registration at the migration fork exits. The gateway emits `Paused` with the duration of the pause. The Aragon Agent holds `RESUME_ROLE`, so resuming before the pause ends takes a DAO vote. Otherwise the pause ends after its duration, unless the pauser committee pauses again.
 
 ## Known Issues
 
-- **Registrations right before the migration fork.** How Lido handles PQ registrations right before the migration fork, and validators whose node operators do not register, is the subject of future LIPs.
+- **Validators without a registration.** How Lido handles validators whose node operators do not register is the subject of future LIPs. The [freeze before the migration fork](#freeze-before-the-migration-fork) settles the registrations themselves.
 - **Staking modules without a PQ registration adapter.** Their node operators cannot register PQ material. Simple DVT validators can be consolidated into Curated Module v2 through the fork-consolidation adapter, if the DAO chooses it. The plan for these staking modules is out of scope of this LIP.
 - **Accounting after a fork-consolidation.** How the staking modules account for a validator consolidated at the migration fork is the subject of future LIPs.
 - **stVaults are out of scope.** A `StakingVault` is the withdrawal address of its validators, so it sends the request itself ([LIP-47][lip-47]).
@@ -504,7 +510,6 @@ A request is ignored, for example, when the consensus layer processes it before 
 - [sys-asm#62: registration contracts][sys-asm-main] (open pull request, at `bc5fa024`)
 - [LIP-30: Triggerable Withdrawals Framework][lip-30]
 - [LIP-33: Community Staking Module v3 and Curated Module v2][lip-33]
-- [LIP-34: CircuitBreaker — Programmable panic layer][lip-34]
 
 **Informative.**
 
@@ -544,6 +549,5 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 
 [lip-30]: ./lip-30.md
 [lip-33]: ./lip-33.md
-[lip-34]: ./lip-34.md
 [lip-42]: ./lip-42.md
 [lip-47]: ./lip-47.md
