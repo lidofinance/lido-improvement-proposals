@@ -16,11 +16,13 @@ created: 2026-12-17
 
 At the migration fork, each validator's leanXMSS public key replaces its BLS public key. From then on, every request that Lido sends for a validator must name the leanXMSS public key. Lido stores only BLS public keys, and the registrations of [LIP-46][lip-46] leave no record in Lido contracts.
 
-This proposal adds `CommonKeysRegistry`, a contract that stores the leanXMSS public key of every Lido validator. Anyone fills it with proofs against the beacon state: before the migration fork from the registrations, and after it from the validator records. The registry also lists every leanXMSS public key that Lido validators use, so that staking modules can reject a duplicate key later.
+This proposal adds `CommonKeysRegistry`, a contract that stores the leanXMSS public key that each Lido validator registered. It stores no legacy keys: a consumer computes a validator's legacy key from its BLS public key when the registry holds no key for it. Anyone fills it with proofs against the beacon state: before the migration fork from the registrations, and after it from the validator records. The registry also lists every registered leanXMSS public key of Lido validators, so that staking modules can reject a duplicate key later.
 
 **Scope.** This LIP changes these parts of the protocol:
 
-- A new contract, `CommonKeysRegistry`, stores the leanXMSS public keys and checks the proofs.
+- A new contract, `CommonKeysRegistry`, stores the leanXMSS public keys.
+- A new contract, `PreForkKeysVerifier`, proves registrations and exits before the migration fork, and writes the keys to the registry.
+- A new contract, `PostForkKeysVerifier`, proves validator records after the migration fork, and writes the keys to the registry.
 - The prover tool that already sends CL proofs to the Verifier contracts of the staking modules ([LIP-33][lip-33]) also sends the proofs for the registry.
 
 ## Motivation
@@ -48,33 +50,36 @@ The registration contract does not tell the sender whether the consensus layer a
 
 The registry fills in two steps (Figure 1):
 
-1. **Before the migration fork.** [LIP-46][lip-46] freezes the registrations of Lido validators. After the freeze, the prover proves each Lido validator against the beacon state: its index, and its registration if it has one. The registry stores the index and the leanXMSS public key.
-2. **After the migration fork.** The prover proves the validator record of each Lido validator whose key changed at the fork, or that had no registration. The registry stores the key from the record.
+1. **Before the migration fork.** [LIP-46][lip-46] freezes the registrations of Lido validators. After the freeze, the prover proves the registration of each registered Lido validator against the beacon state. The registry stores its leanXMSS public key. If the validator then initiates an exit or becomes the source of an EIP-7251 consolidation, the prover proves it, and the registry removes the key.
+2. **After the migration fork.** For a Lido validator whose registered key the registry does not hold, the prover proves its validator record before the fork and after it, and the registry stores the key. For a validator that has its legacy key, the proof removes any key stored before the fork.
 
 Consumers read the key by a key reference, and find the key reference by the leanXMSS public key.
 
-*Figure 1. To be added.*
+![The proof and read flows. The prover, the existing tool, calls proveRegistrations and proveExits on PreForkKeysVerifier before the migration fork, and proveValidators on PostForkKeysVerifier after it. Both verifiers read beacon block roots from the EIP-4788 contract and BLS public keys from the staking modules, and call setKey and removeKey on CommonKeysRegistry. Consumers read the registry with getKey, getKeyRef and isKeyUsed.](./assets/lip-49/proof_flows.png)
+
+*Figure 1. Proof and read flows.*
 
 This LIP uses these terms:
 
 - **Key reference.** `keccak256(abi.encode(moduleId, nodeOperatorId, keyIndex))`, where `moduleId` is the staking module's ID in `StakingRouter` and `keyIndex` is the index of the key in the node operator's key list.
 - **leanXMSS public key.** The 40-byte public key that replaces a validator's BLS public key at the migration fork.
-- **Legacy key.** The leanXMSS public key that the migration fork derives from the BLS public key of a validator without a registration ([consensus-specs, Izar, `compute_legacy_xmss_pubkey`][izar-legacy-xmss-pubkey]).
+- **Legacy key.** The leanXMSS public key that the migration fork derives from the BLS public key of a validator without a registration ([consensus-specs, Izar, `compute_legacy_xmss_pubkey`][izar-legacy-xmss-pubkey]). The registry does not store legacy keys.
 - **Freeze.** The pause of the PQ registration gateway and adapters before the migration fork ([LIP-46][lip-46]).
-- **Proof start slot.** The first slot whose state the registry accepts for a proof before the migration fork. A DAO vote sets it after the freeze.
+- **Proof start slot.** The first slot whose state the pre-fork verifier accepts for a proof before the migration fork. A DAO vote sets it after the freeze.
 - **Migration fork.** The fork that moves validator signatures from BLS to post-quantum signatures, Izar in the consensus specifications.
 
 ### CommonKeysRegistry
 
-The registry keeps three maps:
+The registry keeps two maps:
 
 | Map | Value | Used by |
 |---|---|---|
-| Key reference → validator index | The index of the key's validator | The proof after the migration fork |
 | Key reference → leanXMSS public key | 40 bytes | Triggerable exits, `ConsolidationGateway`, top-ups |
 | `keccak256(leanXMSS public key)` → key reference | The key reference that uses the key | The CL proof verifiers, the duplicate check |
 
 A leanXMSS public key belongs to at most one key reference. A key reference has at most one leanXMSS public key.
+
+The registry checks no proofs. It takes keys from a contract that holds `VERIFIER_ROLE`, as a staking module takes reports from its `Verifier` ([LIP-33][lip-33]).
 
 ```solidity
 struct KeyRef {
@@ -83,112 +88,136 @@ struct KeyRef {
     uint256 keyIndex;        // index of the key in the key list of the node operator
 }
 
-/// @notice Proves the validators of Lido keys, and their registrations,
-///         in a state at or after the proof start slot.
-function proveRegistrations(RegistrationProof[] calldata proofs) external;
+/// @notice Sets the leanXMSS public key of a key, replacing its previous key and that key's reverse entry.
+///         Reverts if another key reference uses the new key.
+function setKey(KeyRef calldata ref, bytes calldata leanXMSSKey) external;
 
-/// @notice Proves the validator records of Lido keys in a state after the migration fork.
-function proveValidators(ValidatorProof[] calldata proofs) external;
+/// @notice Removes the leanXMSS public key of a key and its reverse entry. Reverts if the key has none.
+function removeKey(KeyRef calldata ref) external;
 
 /// @return leanXMSS public key of the key, or empty bytes if none is proven
 function getKey(KeyRef calldata ref) external view returns (bytes memory);
-
-/// @return proven True if the key's validator index is proven
-/// @return validatorIndex Index of the key's validator
-function getValidatorIndex(KeyRef calldata ref) external view returns (bool proven, uint64 validatorIndex);
 
 /// @return Key reference that uses the leanXMSS public key, or zero if none
 function getKeyRef(bytes calldata leanXMSSKey) external view returns (bytes32);
 
 /// @return True if a Lido key uses the leanXMSS public key
 function isKeyUsed(bytes calldata leanXMSSKey) external view returns (bool);
+```
+
+### Verifiers
+
+Two verifiers write to the registry, each through `VERIFIER_ROLE`. They prove states of different forks and share no proofs. Each keeps the addresses of the registry and of `LidoLocator` as immutable values, and the generalized indices of the states it proves.
+
+Each proof starts from a beacon block root that the [EIP-4788][eip-4788] contract returns, as the CL proof verifiers of [LIP-33][lip-33] do. A proof before the migration fork uses a recent state, which holds the current registrations. A proof after the migration fork also proves a state from before the fork, through `historical_summaries` of a recent state, as `ValidatorExitDelayVerifier` does ([LIP-43][lip-43]).
+
+For each key, both verifiers check that:
+
+- The key reference names a deposited key: `keyIndex` is lower than the node operator's number of deposited keys.
+- The validator pays to `WithdrawalVault`: its withdrawal credentials hold the address of `WithdrawalVault` before the migration fork, and its execution address is `WithdrawalVault` after it.
+
+All proof functions are permissionless. A proof only copies data from the beacon state, so a caller cannot write anything that the beacon state does not hold.
+
+#### PreForkKeysVerifier
+
+```solidity
+/// @notice Proves the registrations of Lido keys in a state at or after the proof start slot.
+function proveRegistrations(RegistrationProof[] calldata proofs) external;
+
+/// @notice Proves that the validators of Lido keys initiated an exit.
+function proveExits(ExitProof[] calldata proofs) external;
 
 /// @notice Sets the proof start slot. Callable once.
 function setProofStartSlot(uint64 slot) external;
 ```
 
-Both proof functions are permissionless. A proof only copies data from the beacon state, so a caller cannot write anything that the beacon state does not hold.
-
-#### Proofs
-
-Each proof starts from a beacon block root that the [EIP-4788][eip-4788] contract returns, as the CL proof verifiers of [LIP-33][lip-33] do. A recent state is always enough: before the migration fork it holds the current registrations, and after it the current validator records. The registry checks Merkle proofs by generalized indices, which depend on the fork of the proven state.
-
-For each key, both proofs check the following:
-
-- The key reference names a deposited key: `keyIndex` is lower than the node operator's number of deposited keys.
-- The validator pays to `WithdrawalVault`: its withdrawal credentials hold the address of `WithdrawalVault` before the migration fork, and its execution address is `WithdrawalVault` after it.
-
-#### Before the migration fork
-
-A `RegistrationProof` holds a key reference, a validator index, the validator record, and optionally the validator's entry in `validator_pq_registrations`, each with its Merkle proof. `proveRegistrations` checks that:
+A `RegistrationProof` holds a key reference, a validator index, the validator record and the validator's entry in `validator_pq_registrations`, each with its Merkle proof. `proveRegistrations` checks that:
 
 - The proof start slot is set, and the proven state is at or after it and before the migration fork.
-- The validator record holds the BLS public key that the staking module stores for the key reference. The registry finds the staking module through `StakingRouter` and reads the key through the `BaseModule` interface ([LIP-33][lip-33]).
-
-The registry then stores the validator index. If the proof holds a registration, the registry also checks that:
-
+- The validator record holds the BLS public key that the staking module stores for the key reference. The verifier finds the staking module through `StakingRouter` and reads the key through the `BaseModule` interface ([LIP-33][lip-33]).
 - The registration belongs to the validator, and it registers the validator for itself, not a fork-consolidation.
 - The registration was written at or before the proof start slot.
 
-It then stores the first 40 bytes of the PQ material as the leanXMSS public key. The call reverts if another key reference already uses that leanXMSS public key.
+It then sets the first 40 bytes of the PQ material as the key's leanXMSS public key in the registry.
 
-A validator without a registration, and the source of a fork-consolidation, get only an index. At the migration fork both exit: the source of an applied fork-consolidation at once, with its balance moved to the target ([consensus-specs, Izar, `get_consolidation_targets`][izar-consolidation-targets]). A second proof for the same key reference stores the same data again, or reverts if it differs.
+The prover sends no proof for a validator without a registration or for the source of a fork-consolidation. At the migration fork both exit: the source of an applied fork-consolidation at once, with its balance moved to the target ([consensus-specs, Izar, `get_consolidation_targets`][izar-consolidation-targets]). A second proof for the same key reference sets the same key again.
 
-#### After the migration fork
+An `ExitProof` holds a key reference, a validator index and the validator record, with its Merkle proof, in a state before the migration fork. `proveExits` checks that:
 
-A `ValidatorProof` holds a key reference and the validator record, with its Merkle proof, in a state after the migration fork. `proveValidators` checks that:
+- The validator record holds the BLS public key that the staking module stores for the key reference.
+- The validator's exit epoch is set. Initiating an exit sets it, and so does becoming the source of an EIP-7251 consolidation. Both remove the registration.
 
-- The key reference has a proven validator index.
-- The proven record is the validator at that index.
+The verifier then removes the key's leanXMSS public key from the registry, and records the key reference as exited. `proveRegistrations` reverts for an exited key reference. Without that record, a registration proof from a state before the exit could set the key again.
 
-The registry then stores the record's public key as the leanXMSS public key, and replaces the key that it stored before the fork, if any. It moves the reverse entry to the new key. The call reverts if another key reference already uses the new key.
+#### PostForkKeysVerifier
 
-The validator index links the record to the key, because the migration fork keeps every validator at its index. So the proof after the fork does not need the BLS public key.
+```solidity
+/// @notice Proves the validator records of Lido keys before and after the migration fork.
+function proveValidators(ValidatorProof[] calldata proofs) external;
+```
 
-This proof covers every case where the key at the fork differs from the one proven before it:
 
-- A validator without a registration gets its legacy key.
-- A validator that initiated an exit after the proof loses its registration, and gets its legacy key.
-- A registration that the migration fork ignores leaves the validator with its legacy key.
+A `ValidatorProof` holds a key reference, a validator index and two records of that validator, each with its Merkle proof: one in a state before the migration fork and one in a recent state after it. `proveValidators` checks that:
+
+- The record before the fork holds the BLS public key that the staking module stores for the key reference.
+- The record after the fork is the validator at the same index. The migration fork keeps every validator at its index, so the index links the two records.
+
+If the record after the fork holds the legacy key of the BLS public key, the verifier removes the key's leanXMSS public key from the registry. Otherwise, it sets the record's public key as the key's leanXMSS public key in the registry.
+
+An exit that no exit proof covered before the fork leaves a stale key in the registry, for example an exit in the last epochs before the fork. The proof after the fork removes it. It also stores a registered key that no proof before the fork stored.
 
 ### Prover
 
-The prover is the existing tool that sends CL proofs to the Verifier contracts of the staking modules ([LIP-33][lip-33]). It gets two new proof types, one for each proof function of the registry. It needs no role, since both proof functions are permissionless.
+The prover is the existing tool that sends CL proofs to the Verifier contracts of the staking modules ([LIP-33][lip-33]). It gets three new proof types, one for each proof function of the verifiers. It needs no role, since all proof functions are permissionless.
 
 1. After the freeze, and after the consensus layer has processed and finalized the last Lido request, a DAO vote sets the proof start slot.
-2. The prover then sends a `RegistrationProof` for every deposited key of the staking modules that has not exited.
-3. After the migration fork, the prover sends a `ValidatorProof` for every key whose record holds a key other than the one in the registry.
+2. The prover then sends a `RegistrationProof` for every deposited key of the staking modules whose validator is registered for itself.
+3. Until the migration fork, the prover sends an `ExitProof` for every key in the registry whose validator has initiated an exit or become the source of an EIP-7251 consolidation.
+4. After the migration fork, the prover sends a `ValidatorProof` for every key whose record holds a registered key that the registry does not hold, and for every key that the registry holds while its record holds the legacy key.
 
 ### Consumers
 
-After the migration fork, a consumer gets a validator's leanXMSS public key with `getKey`, and builds the 48-byte field of an execution layer request from 8 zero bytes and the key. A CL proof verifier gets the key reference of a proven validator record with `getKeyRef`.
+After the migration fork, a consumer gets a validator's leanXMSS public key with `getKey`. If the registry holds no key, the validator has its legacy key, which the consumer computes from the BLS public key that the staking module stores. The consumer builds the 48-byte field of an execution layer request from 8 zero bytes and the key. A CL proof verifier gets the key reference of a proven validator record with `getKeyRef`.
 
 How triggerable exits, `ConsolidationGateway`, top-ups and the CL proof verifiers use the registry is the subject of future LIPs.
 
 ### Roles
 
-| Role | Holder | Allows |
-|---|---|---|
-| `DEFAULT_ADMIN_ROLE` | Aragon Agent | Grant and revoke the other roles |
-| `SET_PROOF_START_SLOT_ROLE` | Aragon Agent | Call `setProofStartSlot` |
-| `PAUSE_ROLE` | The pauser committee of [LIP-46][lip-46] | Pause both proof functions |
-| `RESUME_ROLE` | Aragon Agent | Resume both proof functions |
+| Contract | Role | Holder | Allows |
+|---|---|---|---|
+| Registry | `DEFAULT_ADMIN_ROLE` | Aragon Agent | Grant and revoke the other roles |
+| Registry | `VERIFIER_ROLE` | `PreForkKeysVerifier`, `PostForkKeysVerifier` | Call `setKey` and `removeKey` |
+| Pre-fork verifier | `DEFAULT_ADMIN_ROLE` | Aragon Agent | Grant and revoke the other roles |
+| Pre-fork verifier | `SET_PROOF_START_SLOT_ROLE` | Aragon Agent | Call `setProofStartSlot` |
+| Pre-fork verifier | `PAUSE_ROLE` | The pauser committee of [LIP-46][lip-46] | Pause `proveRegistrations` and `proveExits` |
+| Pre-fork verifier | `RESUME_ROLE` | Aragon Agent | Resume `proveRegistrations` and `proveExits` |
+| Post-fork verifier | `DEFAULT_ADMIN_ROLE` | Aragon Agent | Grant and revoke the other roles |
+| Post-fork verifier | `PAUSE_ROLE` | The pauser committee of [LIP-46][lip-46] | Pause `proveValidators` |
+| Post-fork verifier | `RESUME_ROLE` | Aragon Agent | Resume `proveValidators` |
 
 ### Upgradability
 
 | Contract | Change | Upgrade path |
 |---|---|---|
 | `CommonKeysRegistry` | New contract | `OssifiableProxy`, controlled by the DAO |
+| `PreForkKeysVerifier` | New contract | Not upgradable, no proxy |
+| `PostForkKeysVerifier` | New contract | Not upgradable, no proxy |
 
-The registry is upgradable because its Merkle proofs depend on the containers of the beacon state, and the migration fork is not specified yet.
+Each verifier holds the generalized indices of one fork. The DAO grants `VERIFIER_ROLE` to the post-fork verifier once the migration fork is specified, and revokes it from the pre-fork verifier after the fork. A change of the beacon state containers takes a new verifier. The stored keys stay in the registry.
 
 ## Rationale
 
 **Why proofs, and no record at registration.** A request that Lido sends may be ignored, replaced or dropped at the migration fork. Only the beacon state shows which key the validator ends up with.
 
-**Why after the freeze.** After the freeze, no Lido registration can change, except by removal when its validator initiates an exit. So one proof per key is enough before the fork, and the registry holds the keys at the migration fork, without a period in which triggerable exits wait for proofs.
+**Why after the freeze.** After the freeze, no Lido registration can change, except by removal when its validator initiates an exit or becomes the source of an EIP-7251 consolidation. So before the fork, a key needs one registration proof, and an exit proof if its validator exits, and the registry holds the keys at the migration fork, without a period in which triggerable exits wait for proofs.
 
-**Why a second proof after the fork.** The proof before the fork cannot see a later exit, and cannot tell a registration that the fork ignores. The validator record after the fork is final. The registry cannot compute the legacy key itself, because the migration fork derives it with SHAKE256, which the EVM does not offer.
+**Why a second proof after the fork.** The proof before the fork cannot see a later exit or EIP-7251 consolidation, and the prover may miss a registration before the fork. The validator record after the fork is final.
+
+**Why no legacy keys.** A legacy key follows from the BLS public key, which the staking module already stores. So a consumer computes it when needed, and the registry holds only the keys that node operators chose.
+
+**Why the registry stores no validator index.** After the migration fork, the validator record no longer holds the BLS public key. A proof of a record from before the fork links the key reference to the validator index whenever it is needed, so the registry does not store the index.
+
+**Why two verifiers.** The proofs before and after the migration fork read containers of different forks and check different data. Separate verifiers are deployed and retired on their own schedule, and each is replaced without touching the stored keys, as the staking modules replace their `Verifier` ([LIP-33][lip-33]).
 
 **Why the key reference, and not the BLS public key.** A key reference needs no BLS public key, so the registry treats the keys of validators deposited after the migration fork the same way. Consumers already address keys by staking module, node operator and index.
 
@@ -204,29 +233,30 @@ The registry is correct only if these assumptions hold:
 
 - The EIP-4788 contract returns correct beacon block roots.
 - The generalized indices match the containers of the proven state.
+- Only a contract that checks proofs as this LIP describes holds `VERIFIER_ROLE`.
+- `historical_summaries` of a state after the migration fork commits to the states before it.
 - A deposited key never moves to another index, and staking module IDs and node operator IDs are never reused. Otherwise a key reference would point to another key.
 - No two deposited keys have the same BLS public key.
 
 ### Permissionless proofs
 
-A proof copies data from the beacon state, so a caller cannot store a wrong key. A caller can only store a key early, from a state before a later change. The proof start slot prevents a proof from a state before the freeze. The proof after the fork replaces a key that changed later.
-
-### Legacy keys
-
-A node operator can register the legacy key of another validator. The migration fork ignores such a registration ([consensus-specs, Izar, `get_validator_pq_registrations`][izar-registrations]), but the proof before the fork stores it. The proof after the fork replaces it with the validator's legacy key.
+A proof copies data from the beacon state, so a caller cannot store a wrong key. A caller can only store a key early, from a state before a later change. The proof start slot prevents a proof from a state before the freeze. An exit proof, or the proof after the fork, removes a key that changed later.
 
 ## Failure Modes
 
-**The prover is late after the migration fork.** Until the proof arrives, the registry holds the key from before the fork. For a validator that exited before the fork, a request with that key is ignored. Such a validator is already exiting.
+**The prover is late after the migration fork.** Until the proof arrives, the registry may hold a registered key for a validator that has its legacy key, or no key for a registered validator. The first is already exiting. For the second, a consumer computes the legacy key, and a request with it is ignored until the proof arrives.
+
+**The prover misses an exit before the migration fork.** The registry holds a stale key until the proof after the fork removes it. The validator is already exiting.
 
 **A wrong proof start slot.** A slot before the last Lido request is finalized lets a proof store a key that changes later. The proof after the fork corrects it.
 
-**A wrong generalized index after an upgrade of the consensus layer.** Proofs revert, or a wrong proof passes. The pauser committee can pause both proof functions.
+**A wrong generalized index after an upgrade of the consensus layer.** Proofs revert, or a wrong proof passes. The pauser committee can pause the affected verifier, and the DAO replaces it.
 
 ## Known Issues
 
 - **New keys after the migration fork.** How a staking module writes a new key to the registry, at upload or at deposit, is the subject of future LIPs. After the fork, a deposit must name a leanXMSS public key: one that names a BLS public key is ignored, and its amount is not credited ([consensus-specs, Izar, `process_deposit_request`][izar-deposit-request]).
-- **Staking modules without `BaseModule`.** The registry reads keys only through `BaseModule`. Validators of other staking modules are expected to exit or be consolidated before the migration fork.
+- **Computing legacy keys.** This LIP assumes that a contract can compute the legacy key from the BLS public key. The migration fork derives it with SHAKE256 ([consensus-specs, Izar, `compute_legacy_xmss_pubkey`][izar-legacy-xmss-pubkey]), which the EVM has no opcode for. How the staking modules use legacy keys, including in the duplicate check, is the subject of future LIPs.
+- **Staking modules without `BaseModule`.** The verifiers read keys only through `BaseModule`. Validators of other staking modules are expected to exit or be consolidated before the migration fork.
 - **stVaults are out of scope.** A `StakingVault` is the withdrawal address of its validators ([LIP-47][lip-47]).
 
 ## Links
@@ -258,7 +288,6 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 [cs-heze]: https://github.com/ethereum/consensus-specs/tree/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/heze
 [cs-izar]: https://github.com/ethereum/consensus-specs/tree/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/izar
 [izar-compute-validators]: https://github.com/ethereum/consensus-specs/blob/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/izar/fork.md#new-compute_validators
-[izar-registrations]: https://github.com/ethereum/consensus-specs/blob/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/izar/fork.md#new-get_validator_pq_registrations
 [izar-consolidation-targets]: https://github.com/ethereum/consensus-specs/blob/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/izar/fork.md#new-get_consolidation_targets
 [izar-legacy-pubkey]: https://github.com/ethereum/consensus-specs/blob/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/izar/beacon-chain.md#new-is_legacy_pubkey
 [izar-legacy-xmss-pubkey]: https://github.com/ethereum/consensus-specs/blob/b157da7840c539ab3bbf2ab4120c36ec7411b0aa/specs/izar/beacon-chain.md#new-compute_legacy_xmss_pubkey
