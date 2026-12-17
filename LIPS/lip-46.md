@@ -210,11 +210,31 @@ While the gateway is paused, both functions revert. A pause does not touch the r
 
 ### WithdrawalVault
 
-The registration contract records its caller as the request's source address, so `WithdrawalVault` has to call the registration contract itself. It gets `addPQRegistrationRequests` and `addPQConsolidationRequests` with the gateway's parameters, without `refundRecipient`. They follow its entry points for withdrawal requests and EIP-7251 consolidation requests.
+The registration contract records its caller as the request's source address, so `WithdrawalVault` has to call the registration contract itself. Its two new entry points follow the ones it has for withdrawal requests and EIP-7251 consolidation requests.
 
 ```solidity
 address public immutable PQ_REGISTRATION_GATEWAY;
 address public immutable PQ_REGISTRATION_REQUEST;
+
+/// @notice Sends PQ registration requests to the registration contract.
+/// @param pubkeys BLS public keys, 48 bytes each
+/// @param pqData PQ material, one for each BLS public key
+/// @param sweepThresholds Sweep thresholds, one for each BLS public key
+/// @param signatures Proofs of possession, one for each BLS public key
+function addPQRegistrationRequests(
+    bytes[] calldata pubkeys,
+    bytes[] calldata pqData,
+    uint16[] calldata sweepThresholds,
+    bytes[] calldata signatures
+) external payable;
+
+/// @notice Sends fork-consolidation requests to the registration contract.
+/// @param sourcePubkeys BLS public keys of the validators to consolidate, 48 bytes each
+/// @param targetPubkeys BLS public keys of the targets, one for each source
+function addPQConsolidationRequests(
+    bytes[] calldata sourcePubkeys,
+    bytes[] calldata targetPubkeys
+) external payable;
 
 /// @return Current fee of the registration contract for one request
 function getPQRegistrationRequestFee() external view returns (uint256);
