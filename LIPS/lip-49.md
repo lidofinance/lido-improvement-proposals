@@ -192,7 +192,7 @@ Both functions revert for a recent block before `FIRST_SUPPORTED_SLOT` or at or 
 
 The same proof covers both kinds of entry. If the entry registers the validator for itself, its `target_index` is the validator's own index, and the verifier sets the first 40 bytes of its PQ material as the key's leanXMSS public key in the registry. If a fork-consolidation overwrote the entry, its `target_index` is another validator and its PQ material is empty ([consensus-specs, Heze, `process_validator_pq_registration_request`][heze-registration-request]), and the verifier removes the key's leanXMSS public key from the registry, if it holds one. Either way, the verifier records the slot of the entry for the key reference.
 
-A validator without a registration, and the source of a fork-consolidation, have no key to prove: both exit at the migration fork, the source of an applied fork-consolidation at once, with its balance moved to the target ([consensus-specs, Izar, `get_consolidation_targets`][izar-consolidation-targets]).
+A validator without a registration, and the source of a fork-consolidation, have no key to prove: both exit at the migration fork. The source first moves as much of its balance as fits below the target's sweep threshold into the target ([consensus-specs, Izar, `process_validator_pq_registrations`][izar-process-registrations]).
 
 `processExitProof` also checks that the validator's exit epoch is set. Initiating an exit sets it, and so does becoming the source of an EIP-7251 consolidation. Both remove the registration.
 
@@ -322,8 +322,8 @@ A caller can only store a key early, from a state before a later change. A regis
 **Normative.** An implementation of this LIP needs these documents.
 
 - [LIP-46: PQ Material Registration for Staking Modules][lip-46]
-- [consensus-specs, `specs/heze`][cs-heze] (unstable specification without a fork epoch, at `df3fdce7`)
-- [consensus-specs, `specs/izar`][cs-izar] (migration fork, unstable specification without a fork epoch, at `df3fdce7`)
+- [consensus-specs, `specs/heze`][cs-heze] (unstable specification without a fork epoch, at `ce7e716e`)
+- [consensus-specs, `specs/izar`][cs-izar] (migration fork, unstable specification without a fork epoch, at `ce7e716e`)
 - [EIP-4788: Beacon block root in the EVM][eip-4788]
 - [LIP-33: Community Staking Module v3 and Curated Module v2][lip-33]
 
@@ -343,14 +343,14 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 <!-- Pinned versions of the sources. A new version of a source changes only the hashes in this block and in Links. -->
 
 [eip-4788]: https://eips.ethereum.org/EIPS/eip-4788
-[cs-heze]: https://github.com/ethereum/consensus-specs/tree/df3fdce71266c5765127456f1ae0427447089067/specs/heze
-[cs-izar]: https://github.com/ethereum/consensus-specs/tree/df3fdce71266c5765127456f1ae0427447089067/specs/izar
-[heze-registration-request]: https://github.com/ethereum/consensus-specs/blob/df3fdce71266c5765127456f1ae0427447089067/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request
-[izar-compute-validators]: https://github.com/ethereum/consensus-specs/blob/df3fdce71266c5765127456f1ae0427447089067/specs/izar/fork.md#new-compute_validators
-[izar-consolidation-targets]: https://github.com/ethereum/consensus-specs/blob/df3fdce71266c5765127456f1ae0427447089067/specs/izar/fork.md#new-get_consolidation_targets
-[izar-legacy-pubkey]: https://github.com/ethereum/consensus-specs/blob/df3fdce71266c5765127456f1ae0427447089067/specs/izar/beacon-chain.md#new-is_legacy_pubkey
-[izar-legacy-xmss-pubkey]: https://github.com/ethereum/consensus-specs/blob/df3fdce71266c5765127456f1ae0427447089067/specs/izar/beacon-chain.md#new-compute_legacy_xmss_pubkey
-[izar-deposit-request]: https://github.com/ethereum/consensus-specs/blob/df3fdce71266c5765127456f1ae0427447089067/specs/izar/beacon-chain.md#modified-process_deposit_request
+[cs-heze]: https://github.com/ethereum/consensus-specs/tree/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/heze
+[cs-izar]: https://github.com/ethereum/consensus-specs/tree/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar
+[heze-registration-request]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request
+[izar-compute-validators]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/fork.md#new-compute_validators
+[izar-process-registrations]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/fork.md#new-process_validator_pq_registrations
+[izar-legacy-pubkey]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/beacon-chain.md#new-is_legacy_pubkey
+[izar-legacy-xmss-pubkey]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/beacon-chain.md#new-compute_legacy_xmss_pubkey
+[izar-deposit-request]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/beacon-chain.md#modified-process_deposit_request
 [sm-verifier]: https://github.com/lidofinance/staking-modules/blob/dabbc41173d724c892df5c944161bbaf3d4c349c/src/Verifier.sol
 
 [lip-30]: ./lip-30.md
