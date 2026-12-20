@@ -5,7 +5,7 @@ status: WIP
 author: Raman Siamionau (@F4ever), Dmitry Gusakov (@dgusakov), Maksim Kuraian (@mkurayan)
 discussions-to: <Create a new thread on https://research.lido.fi/ and drop the link here>
 created: 2026-06-26
-updated: 2026-12-18
+updated: 2026-12-20
 ---
 
 ## Simple Summary
@@ -600,11 +600,12 @@ The two exit-related hooks are removed:
 
 Removing the hooks orphans their access-control grants, so the upgrade vote MUST also **revoke the corresponding roles**: `REPORT_VALIDATOR_EXIT_TRIGGERED_ROLE` from the TWG and `REPORT_VALIDATOR_EXITING_STATUS_ROLE` from the `ValidatorExitDelayVerifier`.
 
-#### Staking Modules (NOR, SDVT, CSM, CMv2)
+#### Staking Modules (NOR, SDVT, CSM, CSM `0x02`, CMv2)
 
 It is proposed to keep the legacy **NOR** and **SDVT** modules unchanged.
 
-For **CSM** and **CMv2**, it is proposed to:
+For **CSM**, **CSM `0x02`** and **CMv2**, it is proposed to:
+* **Add `getNodeOperatorTotalDepositedKeys(nodeOpId)`** — the WO compares a record's `keyIndex` with it to check that the key is deposited (see **Key resolution** in [WithdrawalsOracle](#withdrawalsoracle)).
 * **Switch the `TriggerableWithdrawalsGateway` call** from `triggerFullWithdrawals` to `triggerWithdrawals`.
 * **Remove `onValidatorExitTriggered` implementations** together with the EIP-7002 fee charge-back they drive — the hook becomes unreachable once the TWG stops notifying staking modules about validator exits.
 * **Remove late-exit-penalty accounting** — the bookkeeping driven by `reportValidatorExitDelay`, including tracking proven exit delays and applying the corresponding penalties, since `StakingRouter.reportValidatorExitDelay` is removed.
