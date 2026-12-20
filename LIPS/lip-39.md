@@ -5,7 +5,7 @@ status: WIP
 author: George Avsetsin, Dmitry Gusakov, Eugene Mamin, Raman Siamionau, Alexandr Kolesnikov
 discussions-to: <research.lido.fi thread to be created>
 created: 2026-07-14
-updated: 2026-11-03
+updated: 2026-12-20
 ---
 
 # Lean Oracle Rebase Sanity Check
@@ -134,7 +134,7 @@ Accounting.handleOracleReport(...)
     └── simulated share-rate and Withdrawal Queue checks
 ```
 
-The body of `_checkAccountingOracleReportCLBalances(...)` is replaced by the stateless classification shown above. `checkAccountingOracleReport(...)` no longer receives the redundant `_withdrawalsVaultTransfer` argument and becomes `view`. Report inputs are checked before direct-settlement simulation; checks that depend on simulated Withdrawal Queue values remain after it.
+The body of `_checkAccountingOracleReportCLBalances(...)` is replaced by the stateless classification shown above. `checkAccountingOracleReport(...)` no longer receives the redundant `_withdrawalsVaultTransfer` argument and writes no storage. Report inputs are checked before direct-settlement simulation; checks that depend on simulated Withdrawal Queue values remain after it.
 
 **Checks retained.** The checker continues to require reported Withdrawal Vault and EL Rewards Vault amounts not to exceed their live balances and reported Burner shares not to exceed live backed requests. The simulated-share-rate check, Withdrawal Queue report validation, exit limits, and extra-data limits are unchanged.
 
@@ -236,8 +236,9 @@ The committee cannot submit an Accounting Oracle report or override a hard limit
 | `checkAccountingOracleReport(...)` | Removes `_withdrawalsVaultTransfer`; selector changes |
 | `simulateOracleReport(...)` | Keeps its selector; output tuple is reduced from 15 to 12 fields |
 | `ISecondOpinionOracle.getReport(...)` | Replaced by `getReportHash(refSlot)` |
-| `LimitsList` | `appearedEthAmountPerDayLimit` is removed ([LIP-45](./lip-45.md)); four fields receive new names and semantics; `dailyCLRebaseDecreaseHardBPLimit` is appended after `externalPendingBalanceCapEth` |
+| `LimitsList` | `appearedEthAmountPerDayLimit` is removed ([LIP-45](./lip-45.md)); `maxBalanceExitRequestedPerReportInEth` is renamed to `maxBalanceWithdrawalRequestedPerReportInEth` ([LIP-38](./lip-38.md)); four fields receive new names and semantics; `dailyCLRebaseDecreaseHardBPLimit` is appended after `externalPendingBalanceCapEth` |
 | `setOracleReportLimits(...)` | Keeps its selector; the layout of `LimitsList` changes |
+| `checkExitBusOracleReport(...)`, `setMaxBalanceExitRequestedPerReportInEth(...)`, `MaxBalanceExitRequestedPerReportInEthSet`, `MAX_BALANCE_EXIT_REQUESTED_PER_REPORT_IN_ETH_ROLE` | Renamed to `checkWithdrawalsOracleReport(...)`, `setMaxBalanceWithdrawalRequestedPerReportInEth(...)`, `MaxBalanceWithdrawalRequestedPerReportInEthSet` and `MAX_BALANCE_WITHDRAWAL_REQUESTED_PER_REPORT_IN_ETH_ROLE` ([LIP-38](./lip-38.md)); selectors, the event topic and the role identifier change |
 | `setCLRebaseDecreaseBPLimits(...)` | New; sets the soft, daily hard, and hard decrease limits; replaces `setMaxCLBalanceDecreaseBP(...)` |
 | `setAnnualCLRebaseIncreaseBPLimits(...)` | New; sets the soft and hard increase limits; replaces `setAnnualBalanceIncreaseBPLimit(...)` and `setMaxPositiveTokenRebase(...)` |
 | `setSecondOpinionOracleAndCLBalanceUpperMargin(...)` | Replaced by `setSecondOpinionOracle(...)`, since the CL balance margin field is repurposed |
