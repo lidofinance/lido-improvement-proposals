@@ -16,7 +16,7 @@ created: 2026-12-04
 
 Ethereum plans to move validator signatures from BLS to post-quantum signatures. Before the move, [EIP-8483][eip-8483] lets a validator's withdrawal address register post-quantum (PQ) material for that validator. For a validator of a Lido staking module, the withdrawal address is a Lido contract. The node operator holds the validator keys but cannot send the registration.
 
-This proposal lets node operators register PQ material for their validators, with a sweep threshold that Lido sets for each staking module. It also lets an address that the DAO appoints register validators to be consolidated into other validators at the migration fork.
+This proposal lets node operators register PQ material for their validators, with a [sweep threshold](#overview) that Lido sets for each staking module. It also lets an address that the DAO appoints register validators to be consolidated into other validators at the [migration fork](#overview).
 
 **Scope.** This LIP changes these parts of the protocol:
 
@@ -366,7 +366,7 @@ The upgrades do not change any existing storage layout. `WithdrawalVault` gets t
 
 **Why the owner address registers, and can set a registrant.** The PQ material decides which key signs for the validator after the migration fork, so the right to register belongs to the owner address. That address can already change the node operator's other address. An owner address can be a multisig, and a node operator with many keys sends many transactions, so the owner address can hand this task to a registrant. Both addresses are then as sensitive as the validator keys (see [A stolen owner address or registrant](#a-stolen-owner-address-or-registrant)).
 
-**Why one gateway serves all adapters, without a limit.** `WithdrawalVault` takes each kind of request from a single gateway. A limit would block honest registrations shortly before the migration fork. In exchange, an adapter that holds a gateway role can send a request for another staking module's validator (see [A holder of a gateway role](#a-holder-of-a-gateway-role)).
+**Why one gateway serves all adapters, without a limit.** `WithdrawalVault` keeps its caller as an immutable address, so with a gateway a new adapter takes a role grant, not a new `WithdrawalVault` implementation. A limit would block honest registrations shortly before the migration fork. In exchange, an adapter that holds a gateway role can send a request for another staking module's validator (see [A holder of a gateway role](#a-holder-of-a-gateway-role)).
 
 **Why an adapter, and no PQ material in the staking module.** The format of the PQ material belongs to Ethereum's specifications, so this LIP keeps it out of the staking modules' storage and out of the adapter's interface. The adapter needs only what the staking module already returns: the owner address, the keys and the number of deposited keys. So the staking modules stay as they are, and the DAO can replace an adapter without upgrading a staking module. The cost is that no Lido contract holds a validator's PQ material (see [Known Issues](#known-issues)).
 
