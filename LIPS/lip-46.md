@@ -454,9 +454,9 @@ A request is ignored, for example, when the consensus layer processes it before 
 
 **Normative.** An implementation of this LIP needs these documents.
 
-- [EIP-8483: Post-Quantum Material Registration][eip-8483] (Draft, at `f34250ba`)
+- [EIP-8483: Post-Quantum Material Registration][eip-8483] (Draft, at `113fd339`)
 - [consensus-specs, `specs/heze`][cs-heze] (unstable specification without a fork epoch, at `ce7e716e`)
-- [sys-asm#62: registration contracts][sys-asm-main] (open pull request, at `2d50f392`)
+- [sys-asm: registration contracts][sys-asm-main] (at `38c6ece0`)
 - [LIP-30: Triggerable Withdrawals Framework][lip-30]
 - [LIP-33: Community Staking Module v3 and Curated Module v2][lip-33]
 
@@ -476,14 +476,14 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 <!-- Pinned versions of the sources. A new version of a source changes only the hashes in this block and in Links. -->
 
 [eip-7251]: https://eips.ethereum.org/EIPS/eip-7251
-[eip-8483]: https://github.com/ethereum/EIPs/blob/f34250ba80bf6779e66a9784fde3b0782b5b5b31/EIPS/eip-8483.md
-[eip-8483-abstract]: https://github.com/ethereum/EIPs/blob/f34250ba80bf6779e66a9784fde3b0782b5b5b31/EIPS/eip-8483.md#abstract
-[eip-8483-authorization-by-source-address]: https://github.com/ethereum/EIPs/blob/f34250ba80bf6779e66a9784fde3b0782b5b5b31/EIPS/eip-8483.md#authorization-by-source-address
-[eip-8483-gas-cost]: https://github.com/ethereum/EIPs/blob/f34250ba80bf6779e66a9784fde3b0782b5b5b31/EIPS/eip-8483.md#gas-cost-before-and-after-activation
-[eip-8483-ignored-requests]: https://github.com/ethereum/EIPs/blob/f34250ba80bf6779e66a9784fde3b0782b5b5b31/EIPS/eip-8483.md#ignored-requests
-[eip-8483-public-pq-material]: https://github.com/ethereum/EIPs/blob/f34250ba80bf6779e66a9784fde3b0782b5b5b31/EIPS/eip-8483.md#public-pq-material
-[eip-8483-requests-queued-before-activation]: https://github.com/ethereum/EIPs/blob/f34250ba80bf6779e66a9784fde3b0782b5b5b31/EIPS/eip-8483.md#requests-queued-before-activation
-[eip-8483-system-call]: https://github.com/ethereum/EIPs/blob/f34250ba80bf6779e66a9784fde3b0782b5b5b31/EIPS/eip-8483.md#system-call
+[eip-8483]: https://github.com/ethereum/EIPs/blob/113fd3392a07ea82caefceed53ace32b2ae64f8f/EIPS/eip-8483.md
+[eip-8483-abstract]: https://github.com/ethereum/EIPs/blob/113fd3392a07ea82caefceed53ace32b2ae64f8f/EIPS/eip-8483.md#abstract
+[eip-8483-authorization-by-source-address]: https://github.com/ethereum/EIPs/blob/113fd3392a07ea82caefceed53ace32b2ae64f8f/EIPS/eip-8483.md#authorization-by-source-address
+[eip-8483-gas-cost]: https://github.com/ethereum/EIPs/blob/113fd3392a07ea82caefceed53ace32b2ae64f8f/EIPS/eip-8483.md#gas-cost-before-and-after-activation
+[eip-8483-ignored-requests]: https://github.com/ethereum/EIPs/blob/113fd3392a07ea82caefceed53ace32b2ae64f8f/EIPS/eip-8483.md#ignored-requests
+[eip-8483-public-pq-material]: https://github.com/ethereum/EIPs/blob/113fd3392a07ea82caefceed53ace32b2ae64f8f/EIPS/eip-8483.md#public-pq-material
+[eip-8483-requests-queued-before-activation]: https://github.com/ethereum/EIPs/blob/113fd3392a07ea82caefceed53ace32b2ae64f8f/EIPS/eip-8483.md#requests-queued-before-activation
+[eip-8483-system-call]: https://github.com/ethereum/EIPs/blob/113fd3392a07ea82caefceed53ace32b2ae64f8f/EIPS/eip-8483.md#system-call
 [eip-8561]: https://github.com/ethereum/EIPs/blob/7dcb5d6f9035d9b0316f1c62680096a52b712fac/EIPS/eip-8561.md
 [cs-heze]: https://github.com/ethereum/consensus-specs/tree/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/heze
 [cs-validator-request]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request
@@ -496,7 +496,7 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 [izar-legacy-pubkey]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/beacon-chain.md#new-is_legacy_pubkey
 [izar-apply-deposit]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/beacon-chain.md#modified-apply_pending_deposit
 [izar-deposit-request]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/beacon-chain.md#modified-process_deposit_request
-[sys-asm-main]: https://github.com/ethereum/sys-asm/blob/2d50f392bc8eec7a443ad73f359fdae2e042198a/src/pq_validator_registrations/main.eas
+[sys-asm-main]: https://github.com/ethereum/sys-asm/blob/38c6ece09e771256d8b7d6bef545c100f5d2a792/src/pq_validator_registrations/main.eas
 
 [lip-30]: ./lip-30.md
 [lip-33]: ./lip-33.md
