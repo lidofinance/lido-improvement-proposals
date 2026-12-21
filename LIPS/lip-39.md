@@ -236,8 +236,8 @@ The committee cannot submit an Accounting Oracle report or override a hard limit
 | `checkAccountingOracleReport(...)` | Removes `_withdrawalsVaultTransfer`; selector changes |
 | `simulateOracleReport(...)` | Keeps its selector; output tuple is reduced from 15 to 12 fields |
 | `ISecondOpinionOracle.getReport(...)` | Replaced by `getReportHash(refSlot)` |
-| `LimitsList` | Keeps unrelated field positions; four fields receive new names and semantics; `dailyCLRebaseDecreaseHardBPLimit` is appended after `externalPendingBalanceCapEth` |
-| `setOracleReportLimits(...)` | Selector changes because `LimitsList` gains a field |
+| `LimitsList` | `appearedEthAmountPerDayLimit` is removed ([LIP-45](./lip-45.md)); four fields receive new names and semantics; `dailyCLRebaseDecreaseHardBPLimit` is appended after `externalPendingBalanceCapEth` |
+| `setOracleReportLimits(...)` | Keeps its selector; the layout of `LimitsList` changes |
 | `setCLRebaseDecreaseBPLimits(...)` | New; sets the soft, daily hard, and hard decrease limits; replaces `setMaxCLBalanceDecreaseBP(...)` |
 | `setAnnualCLRebaseIncreaseBPLimits(...)` | New; sets the soft and hard increase limits; replaces `setAnnualBalanceIncreaseBPLimit(...)` and `setMaxPositiveTokenRebase(...)` |
 | `setSecondOpinionOracleAndCLBalanceUpperMargin(...)` | Replaced by `setSecondOpinionOracle(...)`, since the CL balance margin field is repurposed |
@@ -247,7 +247,7 @@ The committee cannot submit an Accounting Oracle report or override a hard limit
 
 The five limits are returned by `getOracleReportLimits()` and can be updated through the existing bulk setter, which keeps its `(LimitsList, secondOpinionOracle)` arguments. `setCLRebaseDecreaseBPLimits(...)` updates the three decrease limits atomically and `setAnnualCLRebaseIncreaseBPLimits(...)` updates the increase pair atomically, under separate manager roles and with their own events. The provider may be changed through `setSecondOpinionOracle(...)` under `SECOND_OPINION_MANAGER_ROLE`.
 
-Four existing `LimitsList` positions receive new names and semantics:
+Four existing `LimitsList` fields receive new names and semantics:
 
 - `annualBalanceIncreaseBPLimit` → `annualCLRebaseIncreaseSoftBPLimit`;
 - `maxPositiveTokenRebase` → `annualCLRebaseIncreaseHardBPLimit`;
@@ -256,7 +256,7 @@ Four existing `LimitsList` positions receive new names and semantics:
 
 Since the units and meaning of these fields change, for example, `maxPositiveTokenRebase` uses `1e9` precision while `annualCLRebaseIncreaseHardBPLimit` is in basis points, their values are not carried over from the outgoing checker. All five CL rebase limits are set explicitly at activation.
 
-Readers of unrelated fields remain wire-compatible because their positions and types do not change. Consumers of the replaced fields, readers that decode the full `LimitsList` tuple, callers of the full-tuple setter, and decoders of `simulateOracleReport(...)` must update before activation.
+`LimitsList` keeps its size of 16 fields but not its layout, so the old ABI decodes it without an error and returns the wrong fields. All readers of `getOracleReportLimits()`, callers of the full-tuple setter, and decoders of `simulateOracleReport(...)` must update before activation.
 
 LIP-39 does not change the `AccountingOracle` report-processing code or `ReportData` schema. The Accounting Oracle consensus version is incremented because direct settlement can change Withdrawal Queue finalization values and therefore the consensus report hash.
 

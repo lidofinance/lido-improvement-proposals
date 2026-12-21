@@ -206,10 +206,10 @@ The fix is part of the new `DepositSecurityModule` that [LIP-44](./lip-44.md) de
 Removed:
 
 - the `IncorrectTotalActivatedBalance` error;
-- the `appearedEthAmountPerDayLimit` field of the packed limits;
-- `setAppearedEthAmountPerDayLimit` and `APPEARED_ETH_AMOUNT_PER_DAY_LIMIT_MANAGER_ROLE`.
+- the `appearedEthAmountPerDayLimit` field of `LimitsList` and of the packed limits;
+- `setAppearedEthAmountPerDayLimit`, `APPEARED_ETH_AMOUNT_PER_DAY_LIMIT_MANAGER_ROLE` and the `AppearedEthAmountPerDayLimitSet` event.
 
-`LimitsList` keeps `appearedEthAmountPerDayLimit` as a deprecated field, so the other fields keep their positions, as LIP-39 requires. The checker ignores it, `getOracleReportLimits()` returns `0` for it, and `setOracleReportLimits(...)` reverts with `IncorrectLimitValue` if it is not `0`.
+The `LimitsList` fields after `exitedEthAmountPerDayLimit` move one position up.
 
 #### `refSlot` renamed to `frameRef`
 
