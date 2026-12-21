@@ -52,7 +52,7 @@ Today, stake redistribution across Node Operators and modules happens mostly thr
 
 ### Overview
 
-The diagram above shows the two paths by which withdrawal requests reach the EIP-7002 system contract. Both converge on the `TriggerableWithdrawalsGateway` (TWG) — the single entry point for every partial (PWR) or full (FWR) withdrawal request — and each caller (consumer) draws from its own pair of rate limits: a PWR limit in ETH and an FWR limit in validators; a batch that does not fit into the caller's remaining limits reverts as a whole. The TWG forwards each request with the exact EIP-7002 fee to the `WithdrawalVault`, which encodes it and submits it to the EIP-7002 system contract and refunds any unused fee to the caller-specified refund recipient.
+The diagram above shows the two paths by which withdrawal requests reach the EIP-7002 system contract. Both converge on the `TriggerableWithdrawalsGateway` (TWG) — the single entry point for every partial (PWR) or full (FWR) withdrawal request — and each caller (consumer) draws from its own pair of rate limits: a PWR limit in ETH and an FWR limit in validators; a batch that does not fit into the caller's remaining limits reverts as a whole. The TWG forwards each request with the exact EIP-7002 fee to the `WithdrawalVault`, which encodes it and submits it to the EIP-7002 system contract. The TWG refunds any unused fee to the caller-specified refund recipient.
 
 With the transition to EIP-7002 usage for stake withdrawals, two mechanisms introduced by the [Triggerable Withdrawals](./lip-30.md) framework become redundant and are removed in this LIP: **exit delay verification with late-exit penalties** and **exit requests hash delivery via EasyTrack**. The off-chain Validator Ejector can be used only for WO-requested FWRs (see [Deprecating the Validator Ejector](#deprecating-the-validator-ejector)).
 
@@ -263,7 +263,7 @@ Rebalancing works **per CMv2 node operator id**. It uses the same weights and th
 | `ACTIVE_REBALANCING_GRACE_PERIOD_EPOCHS` | uint (epochs) | Epochs since the operator's first validator `activation_epoch` before it counts toward `moduleStake`/`moduleTotalWeight` and participates in rebalancing. |
 | `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT`  | uint (ETH)    | Max ETH in transit across the protocol up to which Phase 3 may add withdrawals (see [ETH-in-transit budget](#eth-in-transit-budget)).                     |
 
-All six keys are editable by the CM Committee ([CMC](lip-33.md#cmc)) directly through a dedicated proxy contract (see [Active rebalancing config proxy](#active-rebalancing-config-proxy)).
+All six keys are editable by the CM Committee ([CMC](lip-33.md#cmc)) directly through a dedicated contract, the `ActiveRebalancingConfigManager` (see [Active rebalancing config manager](#active-rebalancing-config-manager)).
 
 **Trigger.** Phase 3 requires `ACTIVE_REBALANCING_ENABLED` to be set and a positive [ETH-in-transit budget](#eth-in-transit-budget), and runs when **one or more** of the following conditions holds:
 
@@ -640,11 +640,12 @@ The two exit-related hooks are removed:
 
 Removing the hooks orphans their access-control grants, so the upgrade vote MUST also **revoke the corresponding roles**: `REPORT_VALIDATOR_EXIT_TRIGGERED_ROLE` from the TWG and `REPORT_VALIDATOR_EXITING_STATUS_ROLE` from the `ValidatorExitDelayVerifier`.
 
-#### Staking Modules (NOR, SDVT, CSM, CMv2)
+#### Staking Modules (NOR, SDVT, CSM, CSM `0x02`, CMv2)
 
 It is proposed to keep the legacy **NOR** and **SDVT** modules unchanged.
 
-For **CSM** and **CMv2**, it is proposed to:
+For **CSM**, **CSM `0x02`** and **CMv2**, it is proposed to:
+* **Add `getNodeOperatorTotalDepositedKeys(nodeOpId)`** — the WO compares a record's `keyIndex` with it to check that the key is deposited (see **Key resolution** in [WithdrawalsOracle](#withdrawalsoracle)).
 * **Switch the `TriggerableWithdrawalsGateway` call** from `triggerFullWithdrawals` to `triggerWithdrawals`.
 * **Remove `onValidatorExitTriggered` implementations** together with the EIP-7002 fee charge-back they drive — the hook becomes unreachable once the TWG stops notifying staking modules about validator exits.
 * **Remove late-exit-penalty accounting** — the bookkeeping driven by `reportValidatorExitDelay`, including tracking proven exit delays and applying the corresponding penalties, since `StakingRouter.reportValidatorExitDelay` is removed.
@@ -682,15 +683,16 @@ This release **adds the following keys** to the contract: the iterator parameter
 
 The EasyTrack factories that submit exit request hashes to VEBO on behalf of Curated and sDVT Node Operators are **removed** in this release, and their `SUBMIT_REPORT_HASH_ROLE` is revoked. They depend on the hash-delivery flow, which the WO no longer has (see [Rationale](#removing-exit-requests-hash-delivery-via-easytrack)).
 
-#### Active rebalancing config proxy
+#### Active rebalancing config manager
 
-A new contract is **added** that lets the CM Committee ([CMC](lip-33.md#cmc)) update the six `ACTIVE_REBALANCING_*` keys on `OracleDaemonConfig` (see [`OracleDaemonConfig`](#oracledaemonconfig)) directly. Updates take effect immediately: there is no motion or objection period, so the CMC can react at any time, e.g. switch Phase 3 off during an incident.
+A new contract, `ActiveRebalancingConfigManager`, is **added** that lets the CM Committee ([CMC](lip-33.md#cmc)) update the six `ACTIVE_REBALANCING_*` keys on `OracleDaemonConfig` (see [`OracleDaemonConfig`](#oracledaemonconfig)) directly. Updates take effect immediately: there is no motion or objection period, so the CMC can react at any time, e.g. switch Phase 3 off during an incident.
 
-- **Caller** — only the CMC multisig can call the proxy; any other caller MUST be rejected.
-- **Allowed keys** — the proxy MUST reject any key other than the six `ACTIVE_REBALANCING_*` keys. `OracleDaemonConfig` gates all keys behind a single `CONFIG_MANAGER_ROLE`, so the proxy's key allowlist is the only thing that stops the CMC from changing other Oracle parameters.
-- **Role** — the proxy is granted `CONFIG_MANAGER_ROLE` on `OracleDaemonConfig`. The CMC multisig itself MUST NOT hold the role.
-- **Initial values** — the keys are set by the DAO vote that enacts this LIP. The proxy only updates existing keys.
-- **Value validation** — the proxy MUST validate every value set by the CMC against the rules below and revert otherwise. The `MIN_VALUE` and `MAX_VALUE` bounds for each key will be agreed upon before deployment and published. Changing the bounds or the CMC address requires a DAO vote.
+- **Caller** — only the CMC multisig can call the manager; any other caller MUST be rejected.
+- **Allowed keys** — the manager MUST reject any key other than the five `ACTIVE_REBALANCING_*` keys. `OracleDaemonConfig` gates all keys behind a single `CONFIG_MANAGER_ROLE`, so the manager's key allowlist is the only thing that stops the CMC from changing other Oracle parameters.
+- **Role** — the manager is granted `CONFIG_MANAGER_ROLE` on `OracleDaemonConfig`. The CMC multisig itself MUST NOT hold the role.
+- **Initial values** — the keys are set by the DAO vote that enacts this LIP. The manager only updates existing keys.
+- **Value validation** — the manager MUST validate every value set by the CMC against the rules below and revert otherwise. The `MIN_VALUE` and `MAX_VALUE` bounds for each key will be agreed upon before deployment and published.
+- **Immutable configuration** — the CMC address and the `MIN_VALUE` and `MAX_VALUE` of every key are immutable and set only at deployment. To change any of them, a new manager is deployed, and a DAO vote moves `CONFIG_MANAGER_ROLE` to it.
 
 | Key                                      | Type          | Allowed values                    | Notes                                                                                                    |
 |------------------------------------------|---------------|-----------------------------------|----------------------------------------------------------------------------------------------------------|
