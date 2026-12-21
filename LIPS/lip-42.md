@@ -248,11 +248,11 @@ To eject such validators earlier, the Performance Oracle gives a validator two s
 
 Partial withdrawals introduced in [LIP-38](./lip-38.md) make the current ever-increasing per-validator balance accounting insufficient. CMv2 needs a new balance tracking mechanism that supports balance decreases.
 
-The solution is a balance checkpoint system. `keyConfirmedBalance` is deprecated, and a new `lastBalanceCheckpointSlot` variable is introduced. `keyAllocatedBalance` is now updated according to the following rules:
+The solution is a balance checkpoint system. `keyConfirmedBalance` is deprecated, and a new `lastBalanceCheckpoint` record is introduced for each key. It holds the slot of the last synced balance and the index of the last reported partial withdrawal. `keyAllocatedBalance` is now updated according to the following rules:
 
-- Top-up allocations increase `keyAllocatedBalance` immediately without recording `lastBalanceCheckpointSlot`, since it takes time for the deposit to be applied on CL.
-- A balance proof from CL can only increase `keyAllocatedBalance`, and it updates `lastBalanceCheckpointSlot`. Proofs with a balance that is not above the tracked one are rejected and do not affect the checkpoint.
-- A partial withdrawal proof sets `keyAllocatedBalance` to the validator's balance in a recent block and updates `lastBalanceCheckpointSlot` to be equal to the recent slot. A decrease is accepted only if the withdrawal happened after `lastBalanceCheckpointSlot`.
+- Top-up allocations increase `keyAllocatedBalance` immediately without updating `lastBalanceCheckpoint`, since it takes time for the deposit to be applied on CL.
+- A balance proof from CL can only increase `keyAllocatedBalance`, and it updates `lastBalanceCheckpoint.slot`. Proofs with a balance that is not above the tracked one are rejected and do not affect the checkpoint.
+- A partial withdrawal proof sets `keyAllocatedBalance` to the validator's balance in a recent block. A decrease is accepted only if the withdrawal happened after `lastBalanceCheckpoint.slot` and its index is above the index of the last reported partial withdrawal. The proof then updates `lastBalanceCheckpoint.slot` to be equal to the recent slot and records the index of the withdrawal.
 - Proofs for validators marked as withdrawn or slashed are rejected.
 
 Balance increases due to incoming consolidations are reported with ordinary balance proofs.
@@ -277,7 +277,7 @@ This method is identical to the LIP-33 version, except that the exit balance is 
 
 ##### `processBalanceProof`
 
-This method is similar to the LIP-33 version. The only difference is that it now updates `keyAllocatedBalance` and `lastBalanceCheckpointSlot` on `CuratedModule` to the new balance and the proof slot.
+This method is similar to the LIP-33 version. The only difference is that it now updates `keyAllocatedBalance` and `lastBalanceCheckpoint.slot` on `CuratedModule` to the new balance and the proof slot.
 
 ##### `processPartialWithdrawalProof`
 
@@ -287,7 +287,7 @@ Reports partial withdrawals from CL. The withdrawal is proven in its own block, 
 - `BeaconState.balances[validatorIndex]` is below `MAX_EFFECTIVE_BALANCE`;
 - the validator is not slashed.
 
-Once a partial withdrawal is reported, `keyAllocatedBalance` is updated to the validator balance as of the resent slot used, and `lastBalanceCheckpointSlot` is set to the slot of the recent slot.
+Once a partial withdrawal is reported, `keyAllocatedBalance` is updated to the validator balance as of the resent slot used, and `lastBalanceCheckpoint.slot` is set to the slot of the recent slot.
 
 ##### `processHistoricalPartialWithdrawalProof`
 
@@ -299,7 +299,7 @@ The only historical method is `processHistoricalPartialWithdrawalProof`. Other m
 
 - `processSlashedProof` – once slashed, a validator stays slashed forever, so any later state of the validator can be used.
 - `processWithdrawnProof` – once `withdrawable_epoch` is set for a validator, it is certain that the validator will eventually be withdrawn, so any later state of the validator can be used.
-- `processBalanceProof` – `CuratedModule` accepts balance reports with an increased balance for any slot newer than `lastBalanceCheckpointSlot` and has no high-water mark mechanism, so historical versions are unnecessary.
+- `processBalanceProof` – `CuratedModule` accepts balance reports with an increased balance for any slot newer than `lastBalanceCheckpoint.slot` and has no high-water mark mechanism, so historical versions are unnecessary.
 
 #### Proof-based exit accounting
 
@@ -323,11 +323,25 @@ If an exit proof is missing or delayed, the module falls back to the current beh
 
 #### Exit-aware top-up allocation for CMv2
 
-> This feature applies to CMv2 only. 0x02 CSM distributes top-ups strictly following its top-up queue, but exposes the same `getTopUpCapacity` view to `StakingRouter`.
+> This feature applies to CMv2 only. 0x02 CSM distributes top-ups strictly following its top-up queue, but exposes the `getTopUpCapacity` view to `StakingRouter` as well.
 
-The top-up capacity of CMv2 and its Node Operators is currently calculated as `totalDepositedKeys - totalWithdrawnKeys`. A validator that has initiated an exit should not receive top-ups, yet it is removed from the capacity only once the withdrawal proof is delivered.
+The top-up capacity of CMv2 and its Node Operators is currently calculated over `totalDepositedKeys - totalWithdrawnKeys` keys. A validator that has initiated an exit should not receive top-ups, yet it is removed from the capacity only once the withdrawal proof is delivered.
 
-It is proposed to calculate the top-up capacity as `totalDepositedKeys - totalExitedKeys`, using the proof-based exit accounting described above, both at the module level and for each Node Operator in the allocation algorithm. The operator-level top-up shares become tighter as well: the stake of an exited key is subtracted from the operator's balance upon the exit report, so Node Operators with exiting validators stop attracting top-up ETH they cannot place. A new `getTopUpCapacity` view exposes the module capacity to `StakingRouter` for top-up allocation in place of the current `activeCount`-based estimate.
+It is proposed to calculate the top-up capacity over `totalDepositedKeys - totalExitedKeys` keys, using the proof-based exit accounting described above, both at the module level and for each Node Operator in the allocation algorithm. The operator-level top-up shares become tighter as well: the stake of an exited key is subtracted from the operator's balance upon the exit report, so Node Operators with exiting validators stop attracting top-up ETH they cannot place.
+
+A new `getTopUpCapacity` view exposes the module capacity to `StakingRouter` for top-up allocation in place of the current `activeCount`-based estimate. The view returns an amount of ether, since a number of keys also covers the keys that are already topped up and the Node Operators that receive no top-ups. The capacity is `2016 ETH` (`2048 ETH - 32 ETH`) for each non-exited key, minus the `keyAllocatedBalance` of these keys. It is an upper bound: a single top-up can still place less because of the keys and limits passed by `StakingRouter` and the allocation rules of the module.
+
+In CMv2, the capacity of the Node Operators skipped by the top-up allocation is subtracted from the module capacity. A Node Operator is skipped if at least one of the following holds:
+
+- its top-up allocation is disabled via the top-up allocation switch;
+- its bond claims are blocked after a slashing (see [Transition from Easy Track-settled to immediate automatic slashing penalties](#transition-from-easy-track-settled-to-immediate-automatic-slashing-penalties));
+- it has a target limit set, and the number of its non-exited keys is above the limit;
+- its stake allocation weight is zero;
+- its capacity is below the top-up step of `2 ETH`.
+
+The capacity of a skipped Node Operator is stored and updated on every change of its keys, balances, limits, weight or top-up allocation switch. The end of the bond claim restriction is not such a change, so the Node Operator stays skipped until its next update, which anyone can trigger via the `updateDepositInfo` method on `CuratedModule`. While a full recalculation of the weights is in progress (see [Adding and Removing Weight Boost Providers](#adding-and-removing-weight-boost-providers)), the CMv2 view returns zero.
+
+In 0x02 CSM, the capacity is also capped at `2016 ETH` for each key in the top-up queue, since only the queued keys are topped up.
 
 If an exit proof is missing or delayed, the module falls back to the current behaviour: capacity is freed upon the withdrawal report. Hence, the change cannot make the allocation worse than it is today.
 
@@ -391,7 +405,7 @@ A Node Operator can request a bonding ratio decrease or a fee discount decrease,
 
 A top-up is recorded immediately but may not be reflected on the consensus layer yet. If a partial withdrawal proof arrives during this window, its checkpoint replaces the tracked balance and temporarily excludes the pending top-up from `keyAllocatedBalance`. A newer proof restores it once the deposit is applied.
 
-The current design accepts a temporary underestimate, which may allow some extra deposits. This is a deliberate choice to avoid a more severe failure. If `lastBalanceCheckpointSlot` advanced immediately on a top-up, the system would reject valid partial withdrawal proofs, since they would appear to come from an old slot. That would lead to an overestimated allocation, which would restrict user deposits without need.
+The current design accepts a temporary underestimate, which may allow some extra deposits. This is a deliberate choice to avoid a more severe failure. If `lastBalanceCheckpoint.slot` advanced immediately on a top-up, the system would reject valid partial withdrawal proofs, since they would appear to come from an old slot. That would lead to an overestimated allocation, which would restrict user deposits without need.
 
 ## Links
 
