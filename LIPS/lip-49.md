@@ -29,7 +29,7 @@ This proposal lets anyone prove the leanXMSS public key of each registered valid
 
 In the current specification of the migration fork (Izar), a validator's leanXMSS public key replaces its BLS public key ([consensus-specs, Izar, `compute_validators`][izar-compute-validators]):
 
-- A validator with a registration gets the first 40 bytes of its PQ material as its public key.
+- A validator with a registration gets a public key derived from their PQ material.
 - A validator without a registration gets a key derived from its BLS public key, and exits.
 
 An execution layer request names a validator by a 48-byte field. After the migration fork, the field holds 8 zero bytes followed by the leanXMSS public key, and the consensus layer ignores a request that names a BLS public key ([consensus-specs, Izar, `is_legacy_pubkey`][izar-legacy-pubkey]). A deposit that names a BLS public key is ignored, and its amount is not credited ([consensus-specs, Izar, `process_deposit_request`][izar-deposit-request]).
