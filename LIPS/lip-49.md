@@ -162,6 +162,14 @@ function getBLSKeys(uint256 nodeOperatorId, uint256 startIndex, uint256 keysCoun
 
 `getSigningKeys` keeps its ABI. It changes its format at the upgrade, since the staking module does not know the date of the migration fork. `getVRFRoots` has the ABI of LIP-50. `setLeanXMSSKey` emits `LeanXMSSKeySet` with the node operator ID and the key index.
 
+Slot `B + 3` decides what the getters return for a key:
+
+![How a key getter chooses what to return](./assets/lip-49/getters_choice.svg)
+
+So what they return changes at the upgrade and, for a registered validator, at the proof of its key:
+
+![What the key getters return over time](./assets/lip-49/getters_over_time.svg)
+
 The upgrade removes `getSigningKeysWithSignatures`, as [LIP-50][lip-50] does. It serves only deposits, and Lido makes none with BLS public keys after the upgrade.
 
 ### Consumers
