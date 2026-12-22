@@ -305,9 +305,9 @@ The event is in the ABI of `WithdrawalVault`.
 
 ### Freeze before the migration fork
 
-A pauser committee that the DAO sets is the only pauser of the gateway and the adapters. Before the migration fork, the pauser committee pauses the gateway and every adapter with `pauseUntil`, at a time that a DAO vote sets. The pause lasts until after the migration fork.
+A pauser committee that the DAO sets is the only pauser of the gateway and the adapters. Before the migration fork, it pauses them with `pauseUntil` in two steps: first every PQ registration adapter, then the gateway. Between the two steps, the fork-consolidation adapter still works, and no node operator can replace a fork-consolidation. The DAO vote that ships this LIP approves how long before the migration fork each step comes. Both pauses last until after the migration fork.
 
-Only `WithdrawalVault` can send requests for the staking modules' validators, so the pause freezes their registrations. Once the consensus layer has processed the last queued Lido request and that block is finalized, a registration can change before the migration fork only by being removed, when its validator initiates an exit or becomes the source of an EIP-7251 consolidation. A registration counts at the migration fork only if it is finalized, so it must be written by the first slot of epoch `IZAR_FORK_EPOCH - 2`, or earlier if finality lags ([consensus-specs, Izar, `remove_unfinalized_pq_registrations`][izar-unfinalized]). The pause must leave time for this. Lido can then prove the registrations and store the leanXMSS public keys before the migration fork. [LIP-49][lip-49] specifies how.
+Only `WithdrawalVault` can send requests for the staking modules' validators, so the gateway pause freezes their registrations. Once the consensus layer has processed the last queued Lido request and that block is finalized, a registration can change before the migration fork only by being removed, when its validator initiates an exit or becomes the source of an EIP-7251 consolidation. A registration counts at the migration fork only if it is finalized, so it must be written by the first slot of epoch `IZAR_FORK_EPOCH - 2`, or earlier if finality lags ([consensus-specs, Izar, `remove_unfinalized_pq_registrations`][izar-unfinalized]). The gateway pause must leave time for this. Lido proves the registrations after the migration fork, as [LIP-49][lip-49] specifies.
 
 ### Roles
 
@@ -399,7 +399,7 @@ Copying a request from the calldata does not help a third party. The consensus l
 
 A thief who holds a node operator's owner address or registrant can register their own PQ material for that node operator's validators. After the migration fork, the thief signs for those validators and can get them slashed, but cannot withdraw the stake. The thief cannot change the sweep threshold or send a fork-consolidation.
 
-If the registrant is stolen, the node operator sets a new registrant and registers again. If the owner address is stolen, the thief can do the same and the last request wins, so the node operator exits the validators. In the last blocks before the [freeze](#freeze-before-the-migration-fork) there is no time for that. After the freeze, nobody can change a Lido registration, including the thief.
+If the registrant is stolen, the node operator sets a new registrant and registers again. If the owner address is stolen, the thief can do the same and the last request wins, so the node operator exits the validators. In the last blocks before the PQ registration adapters pause for the [freeze](#freeze-before-the-migration-fork), there is no time for that. After that pause, neither the node operator nor the thief can change the registration.
 
 ### A holder of a gateway role
 
@@ -448,7 +448,7 @@ A request is ignored, for example, when the consensus layer processes it before 
 - **No notice to the node operator.** A node operator can miss an ignored request. It can also miss a registration that somebody else made.
 - **An owner address that cannot make calls.** If the reward address is a contract that cannot make arbitrary calls, and extended manager permissions are off, the node operator can neither register nor set a registrant.
 - **Deposits close to the migration fork.** An initial deposit still pending at the migration fork creates a validator that exits at once, and a top-up to a validator without a registration goes to a validator that exits. The sweep returns both after the validator becomes withdrawable ([consensus-specs, Izar, `compute_pending_deposits`][izar-pending-deposits] and [`apply_pending_deposit`][izar-apply-deposit]). A deposit request that names a BLS public key and is processed after the migration fork, including one from the last payload before it, is ignored, and its amount is not credited ([consensus-specs, Izar, `process_deposit_request`][izar-deposit-request]). A validator can register only once the consensus layer has added it, so a validator added too late to register before the [freeze](#freeze-before-the-migration-fork) also exits at the migration fork. Lido will need a deposit cutoff before the freeze. It is out of scope of this LIP.
-- **Lido contracts do not hold the leanXMSS public keys.** A validator's leanXMSS public key replaces its BLS public key at the migration fork. From then on, an execution layer request names the leanXMSS public key, and the consensus layer ignores a request that names a BLS public key ([consensus-specs, Izar, `is_legacy_pubkey`][izar-legacy-pubkey]). So `WithdrawalVault` cannot send a withdrawal or EIP-7251 consolidation request for a validator by the BLS public key that its staking module stores. Triggerable exits ([LIP-30][lip-30]), `ConsolidationGateway` ([LIP-35][lip-35]) and top-ups will need each validator's leanXMSS public key. [LIP-49][lip-49] proposes a registry that stores them.
+- **Lido contracts do not hold the leanXMSS public keys.** A validator's leanXMSS public key replaces its BLS public key at the migration fork. From then on, an execution layer request names the leanXMSS public key, and the consensus layer ignores a request that names a BLS public key ([consensus-specs, Izar, `is_legacy_pubkey`][izar-legacy-pubkey]). So `WithdrawalVault` cannot send a withdrawal or EIP-7251 consolidation request for a validator by the BLS public key that its staking module stores. Triggerable exits ([LIP-30][lip-30]), `ConsolidationGateway` ([LIP-35][lip-35]) and top-ups will need each validator's leanXMSS public key. [LIP-49][lip-49] stores them in the staking modules.
 
 ## Links
 
@@ -467,7 +467,7 @@ A request is ignored, for example, when the consensus layer processes it before 
 - [LIP-35: Staking Router v3][lip-35]
 - [LIP-42: Curated Module v2 Phase 2. ValMart][lip-42]
 - [LIP-47: PQ Material Registration for stVaults][lip-47]
-- [LIP-49: leanXMSS Key Registry][lip-49]
+- [LIP-49: leanXMSS Keys for Staking Modules][lip-49]
 
 ## Copyright
 
