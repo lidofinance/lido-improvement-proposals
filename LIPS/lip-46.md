@@ -59,7 +59,7 @@ This LIP uses these terms:
 - **Registrant.** An address that the owner address sets to register PQ material in its place.
 - **Registration contract.** The EIP-8483 predeploy that receives validators' requests.
 - **Proof of possession.** A leanXMSS signature over the chain, the BLS public key and the leanXMSS public key. The registration contract verifies it.
-- **Sweep threshold.** The validator's maximum effective balance after the migration fork: the consensus layer sweeps the balance above it. The request carries it in ETH, as two little-endian bytes.
+- **Sweep threshold.** The validator's maximum effective balance after the migration fork: the consensus layer sweeps the balance above it. The request carries it in ETH, as a big-endian `uint16`.
 - **Fork-consolidation.** A request whose PQ material is 32 zero bytes followed by the BLS public key of a target validator. It registers the validator to be consolidated into the target at the migration fork. EIP-8483 calls it a consolidation. It is not an [EIP-7251][eip-7251] consolidation, which this LIP always names as such.
 - **Deployment.** The moment the registration contract appears at its address. From then on it verifies and queues requests.
 - **Activation.** The moment the fork that includes EIP-8483 goes live. From then on the consensus layer processes the queued requests.
@@ -246,7 +246,7 @@ Only `PQ_REGISTRATION_GATEWAY` can call the two entry points. Each reads the fee
 
 `WithdrawalVault` sends both kinds of request through a library of internal functions.
 
-- **Address.** `PQ_REGISTRATION_REQUEST` is `VALIDATOR_PQ_REGISTRATION_REQUEST_PREDEPLOY_ADDRESS` of [EIP-8483][eip-8483].
+- **Address.** `PQ_REGISTRATION_REQUEST` is `VALIDATOR_PQ_REGISTRATION_REQUEST_PREDEPLOY_ADDRESS` of [EIP-8483][eip-8483]. The EIP text at the linked commit still shows an earlier address. The current one, `0x14Ea4dB5DD0c2B6ff69d035337eCE4F26D0A8483`, comes from [sys-asm][sys-asm-test].
 - **Fee.** The library reads the fee by calling the registration contract with empty calldata. The read reverts if the call fails or does not return exactly 32 bytes.
 - **Lengths.** The library checks that every BLS public key, every PQ material and every proof of possession has the length that [EIP-8483][eip-8483] gives it. It also checks that the arrays of one call have the same length and are not empty.
 - **Requests.** For each request, the library calls the registration contract with the fee for one request and the calldata that [EIP-8483][eip-8483] defines for its kind. If a call fails, the library reverts with the calldata of the failed request.
@@ -417,7 +417,7 @@ A fork-consolidation is applied only if its target is registered for itself at t
 
 ### The pauser committee
 
-The pauser committee can pause the gateway and the adapters for any duration. A pause long before the planned [freeze](#freeze-before-the-migration-fork) stops all registrations, and every validator without one exits at the migration fork. Only the Aragon Agent holds `RESUME_ROLE`, so lifting such a pause takes a DAO vote, and the DAO can revoke the committee's role.
+The pauser committee can pause the gateway and the adapters for any duration. A pause long before the planned [freeze](#freeze-before-the-migration-fork) stops all registrations, and every validator without one exits at the migration fork. Only the Aragon Agent holds `RESUME_ROLE`, so lifting such a pause takes a DAO vote, and the DAO can revoke the committee's role. `pauseUntil` reverts while a contract is paused, so to extend a pause a DAO vote must first resume the contract.
 
 ### ETH flows
 
@@ -454,9 +454,9 @@ A request is ignored, for example, when the consensus layer processes it before 
 
 **Normative.** An implementation of this LIP needs these documents.
 
-- [EIP-8483: Post-Quantum Material Registration][eip-8483] (Draft, at `113fd339`)
+- [EIP-8483: Post-Quantum Material Registration][eip-8483] (Draft, at `af606a12`)
 - [consensus-specs, `specs/heze`][cs-heze] (unstable specification without a fork epoch, at `ce7e716e`)
-- [sys-asm: registration contracts][sys-asm-main] (at `38c6ece0`)
+- [sys-asm: registration contracts][sys-asm-main] (at `1fd40cfc`)
 - [LIP-30: Triggerable Withdrawals Framework][lip-30]
 - [LIP-33: Community Staking Module v3 and Curated Module v2][lip-33]
 
@@ -476,14 +476,14 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 <!-- Pinned versions of the sources. A new version of a source changes only the hashes in this block and in Links. -->
 
 [eip-7251]: https://eips.ethereum.org/EIPS/eip-7251
-[eip-8483]: https://github.com/ethereum/EIPs/blob/113fd3392a07ea82caefceed53ace32b2ae64f8f/EIPS/eip-8483.md
-[eip-8483-abstract]: https://github.com/ethereum/EIPs/blob/113fd3392a07ea82caefceed53ace32b2ae64f8f/EIPS/eip-8483.md#abstract
-[eip-8483-authorization-by-source-address]: https://github.com/ethereum/EIPs/blob/113fd3392a07ea82caefceed53ace32b2ae64f8f/EIPS/eip-8483.md#authorization-by-source-address
-[eip-8483-gas-cost]: https://github.com/ethereum/EIPs/blob/113fd3392a07ea82caefceed53ace32b2ae64f8f/EIPS/eip-8483.md#gas-cost-before-and-after-activation
-[eip-8483-ignored-requests]: https://github.com/ethereum/EIPs/blob/113fd3392a07ea82caefceed53ace32b2ae64f8f/EIPS/eip-8483.md#ignored-requests
-[eip-8483-public-pq-material]: https://github.com/ethereum/EIPs/blob/113fd3392a07ea82caefceed53ace32b2ae64f8f/EIPS/eip-8483.md#public-pq-material
-[eip-8483-requests-queued-before-activation]: https://github.com/ethereum/EIPs/blob/113fd3392a07ea82caefceed53ace32b2ae64f8f/EIPS/eip-8483.md#requests-queued-before-activation
-[eip-8483-system-call]: https://github.com/ethereum/EIPs/blob/113fd3392a07ea82caefceed53ace32b2ae64f8f/EIPS/eip-8483.md#system-call
+[eip-8483]: https://github.com/ethereum/EIPs/blob/af606a126e738da0eb7299fd5cfc139684b21181/EIPS/eip-8483.md
+[eip-8483-abstract]: https://github.com/ethereum/EIPs/blob/af606a126e738da0eb7299fd5cfc139684b21181/EIPS/eip-8483.md#abstract
+[eip-8483-authorization-by-source-address]: https://github.com/ethereum/EIPs/blob/af606a126e738da0eb7299fd5cfc139684b21181/EIPS/eip-8483.md#authorization-by-source-address
+[eip-8483-gas-cost]: https://github.com/ethereum/EIPs/blob/af606a126e738da0eb7299fd5cfc139684b21181/EIPS/eip-8483.md#gas-cost-before-and-after-activation
+[eip-8483-ignored-requests]: https://github.com/ethereum/EIPs/blob/af606a126e738da0eb7299fd5cfc139684b21181/EIPS/eip-8483.md#ignored-requests
+[eip-8483-public-pq-material]: https://github.com/ethereum/EIPs/blob/af606a126e738da0eb7299fd5cfc139684b21181/EIPS/eip-8483.md#public-pq-material
+[eip-8483-requests-queued-before-activation]: https://github.com/ethereum/EIPs/blob/af606a126e738da0eb7299fd5cfc139684b21181/EIPS/eip-8483.md#requests-queued-before-activation
+[eip-8483-system-call]: https://github.com/ethereum/EIPs/blob/af606a126e738da0eb7299fd5cfc139684b21181/EIPS/eip-8483.md#system-call
 [eip-8561]: https://github.com/ethereum/EIPs/blob/7dcb5d6f9035d9b0316f1c62680096a52b712fac/EIPS/eip-8561.md
 [cs-heze]: https://github.com/ethereum/consensus-specs/tree/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/heze
 [cs-validator-request]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request
@@ -496,7 +496,8 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 [izar-legacy-pubkey]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/beacon-chain.md#new-is_legacy_pubkey
 [izar-apply-deposit]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/beacon-chain.md#modified-apply_pending_deposit
 [izar-deposit-request]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/beacon-chain.md#modified-process_deposit_request
-[sys-asm-main]: https://github.com/ethereum/sys-asm/blob/38c6ece09e771256d8b7d6bef545c100f5d2a792/src/pq_validator_registrations/main.eas
+[sys-asm-main]: https://github.com/ethereum/sys-asm/blob/1fd40cfc6e7bf0ce841e49556360879f1a9a96ba/src/pq_validator_registrations/main.eas
+[sys-asm-test]: https://github.com/ethereum/sys-asm/blob/1fd40cfc6e7bf0ce841e49556360879f1a9a96ba/test/PQRegistration.t.sol
 
 [lip-30]: ./lip-30.md
 [lip-33]: ./lip-33.md
