@@ -65,7 +65,7 @@ This LIP uses these terms:
 - **Activation.** The moment the fork that includes EIP-8483 goes live. From then on the consensus layer processes the queued requests.
 - **Migration fork.** The later fork that moves validator signatures from BLS to post-quantum signatures. From then on the consensus layer uses the registrations and no longer processes registration requests.
 
-A successful transaction does not mean that the consensus layer holds the registration. The consensus layer processes queued requests only from activation on. It ignores a request that fails a check and does not refund the fee ([EIP-8483, "Requests queued before activation"][eip-8483-requests-queued-before-activation] and ["Ignored requests"][eip-8483-ignored-requests]). The Lido contracts work the same way before and after activation (Figure 2).
+A successful transaction does not mean that the consensus layer holds the registration. The consensus layer processes queued requests only from activation on. It ignores a request that fails a check ([EIP-8483, "Requests queued before activation"][eip-8483-requests-queued-before-activation] and ["Ignored requests"][eip-8483-ignored-requests]). The Lido contracts work the same way before and after activation (Figure 2).
 
 ![Timeline with three moments: deployment, activation and the migration fork. Before activation, requests wait in the registration contract's queue, and registration monitoring forecasts. After activation, the consensus layer processes the requests, and registration monitoring reads the beacon state and forecasts.](./assets/lip-46/activation_timeline.png)
 
@@ -91,12 +91,10 @@ struct PQRegistration {
 /// @notice Sends one registration request for each listed key of a node operator.
 /// @param nodeOperatorId ID of the node operator
 /// @param registrations Key index, PQ material and proof of possession for each key
-/// @param refundRecipient Receiver of the unspent ETH. Zero address: `msg.sender`
 function registerPQMaterial(
     uint256 nodeOperatorId,
-    PQRegistration[] calldata registrations,
-    address refundRecipient
-) external payable;
+    PQRegistration[] calldata registrations
+) external;
 
 /// @notice Sets the registrant of a node operator. Zero address: no registrant.
 /// @param nodeOperatorId ID of the node operator
@@ -119,12 +117,12 @@ Only the node operator's owner address can call `setRegistrant`. The adapter sto
 - `registrations` is not empty and contains no key index twice.
 - Each key index is lower than the node operator's number of deposited keys.
 
-The adapter does not check whether a key has exited or been withdrawn. The consensus layer ignores a request for a validator that has initiated an exit, and the caller loses the fee.
+The adapter does not check whether a key has exited or been withdrawn. The consensus layer ignores a request for a validator that has initiated an exit, and the caller loses the gas.
 
 The call then does two things:
 
 1. For each item of `registrations`, in array order, it reads the key's BLS public key from the staking module, builds a request with `SWEEP_THRESHOLD` and emits `PQRegistrationRequested`.
-2. It sends the batch to the PQ registration gateway in one call, with all of `msg.value`. As the refund recipient it passes `refundRecipient`, or its own `msg.sender` if `refundRecipient` is the zero address.
+2. It sends the batch to the PQ registration gateway in one call.
 
 The call is atomic. If a check fails, or if the gateway or the registration contract reverts for any request, no request is sent and the caller loses only gas.
 
@@ -149,11 +147,9 @@ struct ForkConsolidation {
 
 /// @notice Sends one fork-consolidation request for each item.
 /// @param forkConsolidations Source key and target key for each request
-/// @param refundRecipient Receiver of the unspent ETH. Zero address: `msg.sender`
 function registerForkConsolidations(
-    ForkConsolidation[] calldata forkConsolidations,
-    address refundRecipient
-) external payable;
+    ForkConsolidation[] calldata forkConsolidations
+) external;
 ```
 
 Only a holder of `REGISTER_FORK_CONSOLIDATION_ROLE` can call `registerForkConsolidations`. The call requires all of the following:
@@ -162,7 +158,7 @@ Only a holder of `REGISTER_FORK_CONSOLIDATION_ROLE` can call `registerForkConsol
 - Each source module ID is that of the target staking module, or that of the second source staking module if the adapter keeps a nonzero one.
 - Each source key index and each target key index is lower than its node operator's number of deposited keys.
 
-For each item, in array order, the adapter reads both BLS public keys and emits `ForkConsolidationRequested`. Several items can name the same target. It then sends the batch to the gateway in one call to `addPQConsolidationRequests`, with all of `msg.value`. The refund works as in a PQ registration adapter.
+For each item, in array order, the adapter reads both BLS public keys and emits `ForkConsolidationRequested`. Several items can name the same target. It then sends the batch to the gateway in one call to `addPQConsolidationRequests`.
 
 The adapter puts no limit on which keys consolidate into which. It does not check that the target is another validator, active and registered for itself: the consensus layer ignores a fork-consolidation that fails these checks. The role holder should send a fork-consolidation only after the consensus layer holds the target's own registration. It should not make a target the source of another fork-consolidation. It should only use a source that has activated by the migration fork: the migration fork ignores a fork-consolidation from a source that has not ([consensus-specs, Izar, `get_consolidation_targets`][izar-consolidation-targets]). It should also keep each target and all its sources below the target's sweep threshold, with a margin for rewards: the migration fork moves only as much of a source's balance as fits below that threshold, and the rest waits until the source becomes withdrawable ([consensus-specs, Izar, `process_validator_pq_registrations`][izar-process-registrations]).
 
@@ -170,7 +166,7 @@ The adapter uses `PausableUntil`, like a PQ registration adapter.
 
 ### PQ registration gateway
 
-The PQ registration gateway is a new contract in Lido core. One gateway serves all adapters, and nothing else can call the two new entry points of `WithdrawalVault`. It handles the fee, reads addresses and pauses the same way `TriggerableWithdrawalsGateway` does ([LIP-30][lip-30]).
+The PQ registration gateway is a new contract in Lido core. One gateway serves all adapters, and nothing else can call the two new entry points of `WithdrawalVault`. It reads addresses and pauses the same way `TriggerableWithdrawalsGateway` does ([LIP-30][lip-30]).
 
 ```solidity
 /// @notice Sends PQ registration requests to the registration contract
@@ -179,32 +175,24 @@ The PQ registration gateway is a new contract in Lido core. One gateway serves a
 /// @param pqData PQ material, one for each BLS public key
 /// @param sweepThresholds Sweep thresholds, one for each BLS public key
 /// @param signatures Proofs of possession, one for each BLS public key
-/// @param refundRecipient Receiver of the unspent ETH. Zero address: `msg.sender`
 function addPQRegistrationRequests(
     bytes[] calldata pubkeys,
     bytes[] calldata pqData,
     uint16[] calldata sweepThresholds,
-    bytes[] calldata signatures,
-    address refundRecipient
-) external payable;
+    bytes[] calldata signatures
+) external;
 
 /// @notice Sends fork-consolidation requests to the registration contract
 ///         through `WithdrawalVault`.
 /// @param sourcePubkeys BLS public keys of the validators to consolidate, 48 bytes each
 /// @param targetPubkeys BLS public keys of the targets, one for each source
-/// @param refundRecipient Receiver of the unspent ETH. Zero address: `msg.sender`
 function addPQConsolidationRequests(
     bytes[] calldata sourcePubkeys,
-    bytes[] calldata targetPubkeys,
-    address refundRecipient
-) external payable;
+    bytes[] calldata targetPubkeys
+) external;
 ```
 
-Only a holder of `ADD_PQ_REGISTRATION_REQUEST_ROLE` can call `addPQRegistrationRequests`, and only a holder of `ADD_PQ_CONSOLIDATION_REQUEST_ROLE` can call `addPQConsolidationRequests`. The gateway does not check what a request contains. Both functions handle the fee in three steps:
-
-1. It reads the fee for one request from `WithdrawalVault` and reverts if `msg.value` is less than that fee times the number of BLS public keys in the first array.
-2. It sends all requests to `WithdrawalVault` in one call, with exactly the total fee.
-3. It returns the rest of `msg.value` to the refund recipient.
+Only a holder of `ADD_PQ_REGISTRATION_REQUEST_ROLE` can call `addPQRegistrationRequests`, and only a holder of `ADD_PQ_CONSOLIDATION_REQUEST_ROLE` can call `addPQConsolidationRequests`. The gateway does not check what a request contains. Both functions send all requests to `WithdrawalVault` in one call.
 
 While the gateway is paused, both functions revert. A pause does not touch the requests that the registration contract already holds. Apart from the pause, the gateway has no state that opens or closes registrations, and it does not limit the number of requests.
 
@@ -226,7 +214,7 @@ function addPQRegistrationRequests(
     bytes[] calldata pqData,
     uint16[] calldata sweepThresholds,
     bytes[] calldata signatures
-) external payable;
+) external;
 
 /// @notice Sends fork-consolidation requests to the registration contract.
 /// @param sourcePubkeys BLS public keys of the validators to consolidate, 48 bytes each
@@ -234,24 +222,20 @@ function addPQRegistrationRequests(
 function addPQConsolidationRequests(
     bytes[] calldata sourcePubkeys,
     bytes[] calldata targetPubkeys
-) external payable;
-
-/// @return Current fee of the registration contract for one request
-function getPQRegistrationRequestFee() external view returns (uint256);
+) external;
 ```
 
-Only `PQ_REGISTRATION_GATEWAY` can call the two entry points. Each reads the fee once, reverts if `msg.value` is not exactly that fee times the number of requests, and sends the requests through the [request library](#request-library). Both have the `preservesEthBalance` modifier, so they send ETH only to the registration contract, and only the fee.
+Only `PQ_REGISTRATION_GATEWAY` can call the two entry points. Each sends the requests through the [request library](#request-library).
 
 ### Request library
 
 `WithdrawalVault` sends both kinds of request through a library of internal functions.
 
-- **Address.** `PQ_REGISTRATION_REQUEST` is `VALIDATOR_PQ_REGISTRATION_REQUEST_PREDEPLOY_ADDRESS` of [EIP-8483][eip-8483]. The EIP text at the linked commit still shows an earlier address. The current one, `0x14Ea4dB5DD0c2B6ff69d035337eCE4F26D0A8483`, comes from [sys-asm][sys-asm-test].
-- **Fee.** The library reads the fee by calling the registration contract with empty calldata. The read reverts if the call fails or does not return exactly 32 bytes.
+- **Address.** `PQ_REGISTRATION_REQUEST` is `VALIDATOR_PQ_REGISTRATION_REQUEST_PREDEPLOY_ADDRESS` of [EIP-8483][eip-8483].
 - **Lengths.** The library checks that every BLS public key, every PQ material and every proof of possession has the length that [EIP-8483][eip-8483] gives it. It also checks that the arrays of one call have the same length and are not empty.
-- **Requests.** For each request, the library calls the registration contract with the fee for one request and the calldata that [EIP-8483][eip-8483] defines for its kind. If a call fails, the library reverts with the calldata of the failed request.
+- **Requests.** For each request, the library calls the registration contract without value, with the calldata that [EIP-8483][eip-8483] defines for its kind. If a call fails, the library reverts with the calldata of the failed request.
 
-A call of either kind reverts as long as the registration contract has no code at its address, because the fee read fails. It also reverts while the registration contract's queue is disabled, a state that EIP-8483 reserves for the migration fork ([EIP-8483, "System call"][eip-8483-system-call]).
+A call of either kind reverts the same way as long as the registration contract has no code at its address. It also reverts while the registration contract's queue is disabled, a state that EIP-8483 reserves for the migration fork ([EIP-8483, "System call"][eip-8483-system-call]).
 
 ### Events
 
@@ -419,10 +403,6 @@ A fork-consolidation is applied only if its target is registered for itself at t
 
 The pauser committee can pause the gateway and the adapters for any duration. A pause long before the planned [freeze](#freeze-before-the-migration-fork) stops all registrations, and every validator without one exits at the migration fork. Only the Aragon Agent holds `RESUME_ROLE`, so lifting such a pause takes a DAO vote, and the DAO can revoke the committee's role. `pauseUntil` reverts while a contract is paused, so to extend a pause a DAO vote must first resume the contract.
 
-### ETH flows
-
-The refund is a call to the refund recipient. It is the last thing the gateway does. The adapter does nothing after the gateway returns. So a call to an adapter from inside the refund is a separate call with all its checks.
-
 ### Unchecked VRF data
 
 No contract checks the part of the PQ material that follows the leanXMSS public key. The proof of possession does not cover it.
@@ -454,9 +434,9 @@ A request is ignored, for example, when the consensus layer processes it before 
 
 **Normative.** An implementation of this LIP needs these documents.
 
-- [EIP-8483: Post-Quantum Material Registration][eip-8483] (Draft, at `af606a12`)
+- [EIP-8483: Post-Quantum Material Registration][eip-8483] (Draft, at `abd19634`)
 - [consensus-specs, `specs/heze`][cs-heze] (unstable specification without a fork epoch, at `ce7e716e`)
-- [sys-asm: registration contracts][sys-asm-main] (at `1fd40cfc`)
+- [sys-asm: registration contracts][sys-asm-main] (at `ff99c158`)
 - [LIP-30: Triggerable Withdrawals Framework][lip-30]
 - [LIP-33: Community Staking Module v3 and Curated Module v2][lip-33]
 
@@ -476,14 +456,14 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 <!-- Pinned versions of the sources. A new version of a source changes only the hashes in this block and in Links. -->
 
 [eip-7251]: https://eips.ethereum.org/EIPS/eip-7251
-[eip-8483]: https://github.com/ethereum/EIPs/blob/af606a126e738da0eb7299fd5cfc139684b21181/EIPS/eip-8483.md
-[eip-8483-abstract]: https://github.com/ethereum/EIPs/blob/af606a126e738da0eb7299fd5cfc139684b21181/EIPS/eip-8483.md#abstract
-[eip-8483-authorization-by-source-address]: https://github.com/ethereum/EIPs/blob/af606a126e738da0eb7299fd5cfc139684b21181/EIPS/eip-8483.md#authorization-by-source-address
-[eip-8483-gas-cost]: https://github.com/ethereum/EIPs/blob/af606a126e738da0eb7299fd5cfc139684b21181/EIPS/eip-8483.md#gas-cost-before-and-after-activation
-[eip-8483-ignored-requests]: https://github.com/ethereum/EIPs/blob/af606a126e738da0eb7299fd5cfc139684b21181/EIPS/eip-8483.md#ignored-requests
-[eip-8483-public-pq-material]: https://github.com/ethereum/EIPs/blob/af606a126e738da0eb7299fd5cfc139684b21181/EIPS/eip-8483.md#public-pq-material
-[eip-8483-requests-queued-before-activation]: https://github.com/ethereum/EIPs/blob/af606a126e738da0eb7299fd5cfc139684b21181/EIPS/eip-8483.md#requests-queued-before-activation
-[eip-8483-system-call]: https://github.com/ethereum/EIPs/blob/af606a126e738da0eb7299fd5cfc139684b21181/EIPS/eip-8483.md#system-call
+[eip-8483]: https://github.com/ethereum/EIPs/blob/abd196349a5a41cf52b3edf169dca04180cf088d/EIPS/eip-8483.md
+[eip-8483-abstract]: https://github.com/ethereum/EIPs/blob/abd196349a5a41cf52b3edf169dca04180cf088d/EIPS/eip-8483.md#abstract
+[eip-8483-authorization-by-source-address]: https://github.com/ethereum/EIPs/blob/abd196349a5a41cf52b3edf169dca04180cf088d/EIPS/eip-8483.md#authorization-by-source-address
+[eip-8483-gas-cost]: https://github.com/ethereum/EIPs/blob/abd196349a5a41cf52b3edf169dca04180cf088d/EIPS/eip-8483.md#gas-cost-before-and-after-activation
+[eip-8483-ignored-requests]: https://github.com/ethereum/EIPs/blob/abd196349a5a41cf52b3edf169dca04180cf088d/EIPS/eip-8483.md#ignored-requests
+[eip-8483-public-pq-material]: https://github.com/ethereum/EIPs/blob/abd196349a5a41cf52b3edf169dca04180cf088d/EIPS/eip-8483.md#public-pq-material
+[eip-8483-requests-queued-before-activation]: https://github.com/ethereum/EIPs/blob/abd196349a5a41cf52b3edf169dca04180cf088d/EIPS/eip-8483.md#requests-queued-before-activation
+[eip-8483-system-call]: https://github.com/ethereum/EIPs/blob/abd196349a5a41cf52b3edf169dca04180cf088d/EIPS/eip-8483.md#system-call
 [eip-8561]: https://github.com/ethereum/EIPs/blob/7dcb5d6f9035d9b0316f1c62680096a52b712fac/EIPS/eip-8561.md
 [cs-heze]: https://github.com/ethereum/consensus-specs/tree/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/heze
 [cs-validator-request]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request
@@ -496,8 +476,7 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 [izar-legacy-pubkey]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/beacon-chain.md#new-is_legacy_pubkey
 [izar-apply-deposit]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/beacon-chain.md#modified-apply_pending_deposit
 [izar-deposit-request]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/beacon-chain.md#modified-process_deposit_request
-[sys-asm-main]: https://github.com/ethereum/sys-asm/blob/1fd40cfc6e7bf0ce841e49556360879f1a9a96ba/src/pq_validator_registrations/main.eas
-[sys-asm-test]: https://github.com/ethereum/sys-asm/blob/1fd40cfc6e7bf0ce841e49556360879f1a9a96ba/test/PQRegistration.t.sol
+[sys-asm-main]: https://github.com/ethereum/sys-asm/blob/ff99c1581c51675bf01bd496bd4a985732437574/src/pq_validator_registrations/main.eas
 
 [lip-30]: ./lip-30.md
 [lip-33]: ./lip-33.md
