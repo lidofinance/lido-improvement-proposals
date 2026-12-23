@@ -73,7 +73,7 @@ A successful transaction does not mean that the consensus layer holds the regist
 
 ### PQ registration adapter
 
-Each staking module whose node operators register gets its own PQ registration adapter. It keeps three immutable values: the address of `LidoLocator`, the staking module's address and the sweep threshold for the module's validators. It reads node operators and keys through the `BaseModule` interface ([LIP-33][lip-33]). It reads the gateway's address from `WithdrawalVault`, which it finds through `LidoLocator`.
+Each staking module whose node operators register gets its own PQ registration adapter. It keeps three immutable values: the address of the PQ request gateway, the staking module's address and the sweep threshold for the module's validators. It reads node operators and keys through the `BaseModule` interface ([LIP-33][lip-33]).
 
 | Staking module | Sweep threshold | Reason |
 |---|---|---|
@@ -125,7 +125,7 @@ The adapter uses `PausableUntil`, with the same pause and resume functions as th
 
 ### PQ consolidation adapter
 
-The PQ consolidation adapter takes fork-consolidations from the holder of `REGISTER_PQ_CONSOLIDATION_ROLE`. It keeps five immutable values: the address of `LidoLocator`, and the ID and the address of each of two staking modules. The first is the target staking module, whose validators are targets and sources. The second is a second source staking module, whose validators are only sources. The constructor takes the two IDs and reads the addresses from `StakingRouter`, which it finds through `LidoLocator`. `StakingRouter` never changes the address of a staking module. The adapter reads the keys of both staking modules through the `IStakingModule` interface. It reads the gateway's address the same way as a PQ registration adapter.
+The PQ consolidation adapter takes fork-consolidations from the holder of `REGISTER_PQ_CONSOLIDATION_ROLE`. It keeps five immutable values: the address of the PQ request gateway, and the ID and the address of each of two staking modules. The first is the target staking module, whose validators are targets and sources. The second is a second source staking module, whose validators are only sources. The constructor takes the two IDs and reads the addresses from `StakingRouter`, which never changes the address of a staking module. The adapter reads the keys of both staking modules through the `IStakingModule` interface.
 
 The second source staking module is optional. If the adapter is deployed with zero as its ID, it accepts only sources of the target staking module.
 
@@ -301,7 +301,7 @@ The upgrades do not change any existing storage layout. `WithdrawalVault` gets t
 
 **A new adapter.** The DAO grants the old adapter's gateway role to the new adapter and revokes it from the old one. The registrants stay in the old adapter, so each owner address sets its registrant again. Adding the second source staking module later takes a new PQ consolidation adapter. A new contract starts unpaused, so a replacement during the freeze must be paused in the same vote.
 
-**A new gateway.** `WithdrawalVault` keeps the gateway address as an immutable value. So replacing the gateway takes a new implementation of `WithdrawalVault` and role grants for the new gateway. The adapters read the new address from `WithdrawalVault`. A new contract starts unpaused, so a replacement during the freeze must be paused in the same vote.
+**A new gateway.** `WithdrawalVault` and the adapters keep the gateway address as an immutable value. So replacing the gateway takes a new implementation of `WithdrawalVault`, new adapters and role grants for the new gateway. The registrants stay in the old adapters, so each owner address sets its registrant again. A new contract starts unpaused, so a replacement during the freeze must be paused in the same vote.
 
 **Switch-off.** The registration path stops when the DAO revokes the gateway roles from the adapters, or when the registration contract's queue is disabled. Neither needs an upgrade.
 
