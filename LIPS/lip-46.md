@@ -239,12 +239,12 @@ event PQConsolidationRequested(
 **`WithdrawalVault`**
 
 ```solidity
-event PQRegistrationRequestAdded(bytes indexed blsPubkey, bytes request);
+event PQRegistrationRequestAdded(bytes request);
 
-event PQConsolidationRequestAdded(bytes indexed sourceBLSPubkey, bytes request);
+event PQConsolidationRequestAdded(bytes request);
 ```
 
-Both events are in the ABI of `WithdrawalVault`. `blsPubkey` is the BLS public key of the validator, and `sourceBLSPubkey` is that of the source of a fork-consolidation. `request` is the exact calldata sent to the registration contract.
+Both events are in the ABI of `WithdrawalVault`. `request` is the exact calldata sent to the registration contract. It starts with the BLS public key of the validator, or of the source of a fork-consolidation.
 
 ### Freeze before the migration fork
 
