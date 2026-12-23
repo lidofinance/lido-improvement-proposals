@@ -107,7 +107,7 @@ Only the node operator's owner address can call `setRegistrant`. The adapter sto
 `registerPQMaterial` requires all of the following:
 
 - `msg.sender` is the node operator's owner address or its registrant.
-- `registrations` is not empty and contains no key index twice.
+- `registrations` is not empty, and its key indexes are in strictly increasing order, so no key index appears twice.
 - Each key index is lower than the node operator's number of deposited keys.
 
 The adapter does not check whether a key has exited or been withdrawn. The consensus layer ignores a request for a validator that has initiated an exit, and the caller loses the gas.
@@ -125,7 +125,7 @@ The adapter uses `PausableUntil`, with the same pause and resume functions as th
 
 ### PQ consolidation adapter
 
-The PQ consolidation adapter takes fork-consolidations from the holder of `REGISTER_PQ_CONSOLIDATION_ROLE`. It keeps three immutable values: the address of `LidoLocator` and two staking module IDs. The first ID is that of the target staking module, whose validators are targets and sources. The second is that of a second source staking module, whose validators are only sources. It reads each staking module's address from `StakingRouter`, which it finds through `LidoLocator`. It reads the keys of both staking modules through the `IStakingModule` interface. It reads the gateway's address the same way as a PQ registration adapter.
+The PQ consolidation adapter takes fork-consolidations from the holder of `REGISTER_PQ_CONSOLIDATION_ROLE`. It keeps five immutable values: the address of `LidoLocator`, and the ID and the address of each of two staking modules. The first is the target staking module, whose validators are targets and sources. The second is a second source staking module, whose validators are only sources. The constructor takes the two IDs and reads the addresses from `StakingRouter`, which it finds through `LidoLocator`. `StakingRouter` never changes the address of a staking module. The adapter reads the keys of both staking modules through the `IStakingModule` interface. It reads the gateway's address the same way as a PQ registration adapter.
 
 The second source staking module is optional. If the adapter is deployed with zero as its ID, it accepts only sources of the target staking module.
 
@@ -147,7 +147,7 @@ The target's node operator ID belongs to the target staking module. Key indexes 
 
 Only a holder of `REGISTER_PQ_CONSOLIDATION_ROLE` can call `registerPQConsolidations`. The call requires all of the following:
 
-- `pqConsolidations` is not empty and contains no source twice, where a source is its module ID, node operator ID and key index.
+- `pqConsolidations` is not empty, and its sources are in strictly increasing order by module ID, then node operator ID, then key index, so no source appears twice.
 - Each source module ID is that of the target staking module, or that of the second source staking module if the adapter keeps a nonzero one.
 - Each source key index and each target key index is lower than its node operator's number of deposited keys.
 
