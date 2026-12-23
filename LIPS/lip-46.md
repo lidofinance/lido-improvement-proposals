@@ -83,33 +83,26 @@ Each staking module whose node operators register gets its own PQ registration a
 
 ```solidity
 struct PQRegistration {
-    uint256 keyIndex;     // index of the key in the key list of the node operator
-    bytes pqData;         // PQ material
-    bytes signature;      // leanXMSS proof of possession
+    uint256 keyIndex;
+    bytes pqData;
+    bytes signature;
 }
 
-/// @notice Sends one registration request for each listed key of a node operator.
-/// @param nodeOperatorId ID of the node operator
-/// @param registrations Key index, PQ material and proof of possession for each key
 function registerPQMaterial(
     uint256 nodeOperatorId,
     PQRegistration[] calldata registrations
 ) external;
 
-/// @notice Sets the registrant of a node operator. Zero address: no registrant.
-/// @param nodeOperatorId ID of the node operator
-/// @param registrant Address that can call `registerPQMaterial` for the node operator
 function setRegistrant(uint256 nodeOperatorId, address registrant) external;
 
-/// @param nodeOperatorId ID of the node operator
-/// @return Registrant that the current owner address has set, or the zero address
 function getRegistrant(uint256 nodeOperatorId) external view returns (address);
 
-/// @return Sweep threshold that the adapter sends with every request
 function SWEEP_THRESHOLD() external view returns (uint16);
 ```
 
-Only the node operator's owner address can call `setRegistrant`. The adapter stores the registrant per node operator and owner address, so a registrant stops working when the owner address changes, and works again if that address becomes the owner address again.
+In `PQRegistration`, `keyIndex` is the index of the key in the node operator's key list, `pqData` is the PQ material and `signature` is the proof of possession.
+
+Only the node operator's owner address can call `setRegistrant`. The adapter stores the registrant per node operator and owner address, so a registrant stops working when the owner address changes, and works again if that address becomes the owner address again. Setting the zero address removes the registrant. `getRegistrant` returns the registrant that the current owner address has set, or the zero address.
 
 `registerPQMaterial` requires all of the following:
 
@@ -138,19 +131,19 @@ The second source staking module is optional. If the adapter is deployed with ze
 
 ```solidity
 struct ForkConsolidation {
-    uint256 sourceModuleId;        // ID of the source's staking module
-    uint256 sourceNodeOperatorId;  // ID of the source's node operator
-    uint256 sourceKeyIndex;        // index of the source key in its node operator's key list
-    uint256 targetNodeOperatorId;  // ID of the target's node operator in the target staking module
-    uint256 targetKeyIndex;        // index of the target key in its node operator's key list
+    uint256 sourceModuleId;
+    uint256 sourceNodeOperatorId;
+    uint256 sourceKeyIndex;
+    uint256 targetNodeOperatorId;
+    uint256 targetKeyIndex;
 }
 
-/// @notice Sends one fork-consolidation request for each item.
-/// @param forkConsolidations Source key and target key for each request
 function registerForkConsolidations(
     ForkConsolidation[] calldata forkConsolidations
 ) external;
 ```
+
+The target's node operator ID belongs to the target staking module. Key indexes are indexes in the node operator's key list.
 
 Only a holder of `REGISTER_FORK_CONSOLIDATION_ROLE` can call `registerForkConsolidations`. The call requires all of the following:
 
@@ -160,7 +153,7 @@ Only a holder of `REGISTER_FORK_CONSOLIDATION_ROLE` can call `registerForkConsol
 
 For each item, in array order, the adapter reads both BLS public keys and emits `ForkConsolidationRequested`. Several items can name the same target. It then sends the batch to the gateway in one call to `addPQConsolidationRequests`.
 
-The adapter puts no limit on which keys consolidate into which. It does not check that the target is another validator, active and registered for itself: the consensus layer ignores a fork-consolidation that fails these checks. The role holder should send a fork-consolidation only after the consensus layer holds the target's own registration. It should not make a target the source of another fork-consolidation. It should only use a source that has activated by the migration fork, is not slashed and has not initiated an exit: the migration fork ignores a fork-consolidation from any other source. It should also keep each target and all its sources, including those of pending EIP-7251 consolidations, below the target's sweep threshold, with a margin for rewards. The migration fork applies the pending EIP-7251 consolidations first. It moves only as much of a source's balance as fits below that threshold, and the rest waits until the source becomes withdrawable ([consensus-specs, Izar, `process_consolidations`][izar-process-consolidations]).
+The adapter puts no limit on which keys consolidate into which. It does not check that the target is another validator, active and registered for itself: the consensus layer ignores a fork-consolidation that fails these checks. The role holder should send a fork-consolidation only after the consensus layer holds the target's own registration. The role holder should also check on the consensus layer that the target's withdrawal address is `WithdrawalVault`. It should not make a target the source of another fork-consolidation. It should only use a source that has activated by the migration fork, is not slashed and has not initiated an exit: the migration fork ignores a fork-consolidation from any other source. It should also keep each target and all its sources, including those of pending EIP-7251 consolidations, below the target's sweep threshold, with a margin for rewards. The migration fork applies the pending EIP-7251 consolidations first. It moves only as much of a source's balance as fits below that threshold, and the rest waits until the source becomes withdrawable ([consensus-specs, Izar, `process_consolidations`][izar-process-consolidations]).
 
 The adapter uses `PausableUntil`, like a PQ registration adapter.
 
@@ -169,26 +162,16 @@ The adapter uses `PausableUntil`, like a PQ registration adapter.
 The PQ registration gateway is a new contract in Lido core. One gateway serves all adapters, and nothing else can call the two new entry points of `WithdrawalVault`. It reads addresses and pauses the same way `TriggerableWithdrawalsGateway` does ([LIP-30][lip-30]).
 
 ```solidity
-/// @notice Sends PQ registration requests to the registration contract
-///         through `WithdrawalVault`.
-/// @param pubkeys BLS public keys, 48 bytes each
-/// @param pqData PQ material, one for each BLS public key
-/// @param sweepThresholds Sweep thresholds, one for each BLS public key
-/// @param signatures Proofs of possession, one for each BLS public key
 function addPQRegistrationRequests(
-    bytes[] calldata pubkeys,
+    bytes[] calldata blsPubkeys,
     bytes[] calldata pqData,
     uint16[] calldata sweepThresholds,
     bytes[] calldata signatures
 ) external;
 
-/// @notice Sends fork-consolidation requests to the registration contract
-///         through `WithdrawalVault`.
-/// @param sourcePubkeys BLS public keys of the validators to consolidate, 48 bytes each
-/// @param targetPubkeys BLS public keys of the targets, one for each source
 function addPQConsolidationRequests(
-    bytes[] calldata sourcePubkeys,
-    bytes[] calldata targetPubkeys
+    bytes[] calldata sourceBLSPubkeys,
+    bytes[] calldata targetBLSPubkeys
 ) external;
 ```
 
@@ -204,24 +187,16 @@ The registration contract records its caller as the request's source address, so
 address public immutable PQ_REGISTRATION_GATEWAY;
 address public immutable PQ_REGISTRATION_REQUEST;
 
-/// @notice Sends PQ registration requests to the registration contract.
-/// @param pubkeys BLS public keys, 48 bytes each
-/// @param pqData PQ material, one for each BLS public key
-/// @param sweepThresholds Sweep thresholds, one for each BLS public key
-/// @param signatures Proofs of possession, one for each BLS public key
 function addPQRegistrationRequests(
-    bytes[] calldata pubkeys,
+    bytes[] calldata blsPubkeys,
     bytes[] calldata pqData,
     uint16[] calldata sweepThresholds,
     bytes[] calldata signatures
 ) external;
 
-/// @notice Sends fork-consolidation requests to the registration contract.
-/// @param sourcePubkeys BLS public keys of the validators to consolidate, 48 bytes each
-/// @param targetPubkeys BLS public keys of the targets, one for each source
 function addPQConsolidationRequests(
-    bytes[] calldata sourcePubkeys,
-    bytes[] calldata targetPubkeys
+    bytes[] calldata sourceBLSPubkeys,
+    bytes[] calldata targetBLSPubkeys
 ) external;
 ```
 
@@ -244,27 +219,14 @@ A request produces two events: `PQRegistrationRequested` or `ForkConsolidationRe
 **PQ registration adapter**
 
 ```solidity
-/// @notice Emitted by the adapter for each key of a `registerPQMaterial` call.
-/// @param nodeOperatorId ID of the node operator
-/// @param keyIndex Index of the key in the key list of the node operator
 event PQRegistrationRequested(uint256 indexed nodeOperatorId, uint256 keyIndex);
 
-/// @notice Emitted by the adapter when an owner address sets or removes its registrant.
-/// @param nodeOperatorId ID of the node operator
-/// @param owner Owner address that made the call
-/// @param registrant New registrant, or the zero address
 event RegistrantSet(uint256 indexed nodeOperatorId, address indexed owner, address registrant);
 ```
 
 **Fork-consolidation adapter**
 
 ```solidity
-/// @notice Emitted by the fork-consolidation adapter for each item of a `registerForkConsolidations` call.
-/// @param sourceModuleId Staking module ID of the source key
-/// @param sourceNodeOperatorId ID of the source's node operator
-/// @param sourceKeyIndex Index of the source key in the key list of its node operator
-/// @param targetNodeOperatorId ID of the target's node operator in the target staking module
-/// @param targetKeyIndex Index of the target key in the key list of its node operator
 event ForkConsolidationRequested(
     uint256 indexed sourceModuleId,
     uint256 indexed sourceNodeOperatorId,
@@ -277,15 +239,10 @@ event ForkConsolidationRequested(
 **`WithdrawalVault`**
 
 ```solidity
-/// @notice Emitted by the request library for each request
-///         that it sends to the registration contract.
-/// @param pubkey BLS public key of the validator (indexed: the topic is its hash)
-/// @param request Exact calldata for the registration contract,
-///        of a registration or of a fork-consolidation
-event PQRegistrationRequestAdded(bytes indexed pubkey, bytes request);
+event PQRegistrationRequestAdded(bytes indexed blsPubkey, bytes request);
 ```
 
-The event is in the ABI of `WithdrawalVault`.
+The event is in the ABI of `WithdrawalVault`. `blsPubkey` is the BLS public key of the validator, or of the source of a fork-consolidation. `request` is the exact calldata sent to the registration contract.
 
 ### Freeze before the migration fork
 
@@ -316,11 +273,11 @@ Registration monitoring forecasts whether the consensus layer will accept each q
 
 Registration monitoring reports every ignored request and every request that replaces a validator's PQ material. It should also report malformed PQ material, and any leanXMSS public key or BLS public key that appears more than once among the staking modules' validators.
 
-For fork-consolidations, registration monitoring reports every fork-consolidation whose target is no longer registered for itself or has initiated an exit, or whose target would end up above its sweep threshold (see [Fork-consolidations](#fork-consolidations)).
+For fork-consolidations, registration monitoring reports every fork-consolidation whose target is no longer registered for itself or has initiated an exit, whose target's withdrawal address is not `WithdrawalVault`, or whose target would end up above its sweep threshold (see [Fork-consolidations](#fork-consolidations)).
 
 #### Operator interfaces
 
-Before an operator interface sends the call, it should run the same checks as the contracts and the consensus layer, and it should verify each proof of possession. Each registration carries a proof of possession and costs the registration contract's gas ([EIP-8483, "Gas cost before and after activation"][eip-8483-gas-cost]), so the interface splits a node operator's keys into batches that fit in a block.
+Before an operator interface sends the call, it should run the same checks as the contracts and the consensus layer, and it should verify each proof of possession. Each registration carries a proof of possession and costs the registration contract's gas ([EIP-8483, "Gas cost before and after activation"][eip-8483-gas-cost]), so the interface splits a node operator's keys into batches that fit in a transaction.
 
 #### Node operators
 
