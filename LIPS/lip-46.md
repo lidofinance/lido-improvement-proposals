@@ -21,8 +21,8 @@ This proposal lets node operators register PQ material for their validators, wit
 **Scope.** This LIP changes these parts of the protocol:
 
 - Each staking module whose node operators register gets a PQ registration adapter, a new contract that takes its node operators' registrations.
-- A new fork-consolidation adapter takes fork-consolidations into the validators of one staking module.
-- A new PQ registration gateway passes the adapters' requests to `WithdrawalVault`.
+- A new PQ consolidation adapter takes fork-consolidations into the validators of one staking module.
+- A new PQ request gateway passes the adapters' requests to `WithdrawalVault`.
 - `WithdrawalVault` gets two functions that send registration and fork-consolidation requests.
 - The staking modules' operator interfaces get a registration flow.
 - Lido gets registration monitoring, which tracks the registrations of these validators.
@@ -45,13 +45,13 @@ A validator without a registration exits at the migration fork ([consensus-specs
 
 A registration passes through four contracts in one transaction (Figure 1).
 
-![The registration paths. The owner address or the registrant calls the PQ registration adapter, and an address appointed by the DAO calls the fork-consolidation adapter. Each adapter reads the keys from the staking modules, and the PQ registration adapter also reads the owner address. Each adapter calls the PQ registration gateway, which calls WithdrawalVault, which calls the registration contract. Later, the consensus layer accepts or ignores each request.](./assets/lip-46/registration_paths.png)
+![The registration paths. The owner address or the registrant calls the PQ registration adapter, and an address appointed by the DAO calls the PQ consolidation adapter. Each adapter reads the keys from the staking modules, and the PQ registration adapter also reads the owner address. Each adapter calls the PQ request gateway, which calls WithdrawalVault, which calls the registration contract. Later, the consensus layer accepts or ignores each request.](./assets/lip-46/registration_paths.png)
 
 *Figure 1. Registration paths.*
 
 Blue: new contract. Grey: Ethereum. Solid arrows: one transaction. Dotted arrow: later, outside that transaction.
 
-A fork-consolidation takes the same path, through the [fork-consolidation adapter](#fork-consolidation-adapter).
+A fork-consolidation takes the same path, through the [PQ consolidation adapter](#pq-consolidation-adapter).
 
 This LIP uses these terms:
 
@@ -102,7 +102,7 @@ function SWEEP_THRESHOLD() external view returns (uint16);
 
 In `PQRegistration`, `keyIndex` is the index of the key in the node operator's key list, `pqData` is the PQ material and `signature` is the proof of possession.
 
-Only the node operator's owner address can call `setRegistrant`. The adapter stores the registrant per node operator and owner address, so a registrant stops working when the owner address changes, and works again if that address becomes the owner address again. Setting the zero address removes the registrant. `getRegistrant` returns the registrant that the current owner address has set, or the zero address.
+Only the node operator's owner address can call `setRegistrant`. The adapter stores the registrant per node operator and owner address, so a registrant stops working when the owner address changes, and works again if that address becomes the owner address again. Setting the zero address removes the registrant. `getRegistrant` returns the registrant that the current owner address has set, or the zero address. A change of the owner address does not undo registrations already sent, so the new owner address should register the node operator's validators again.
 
 `registerPQMaterial` requires all of the following:
 
@@ -115,7 +115,7 @@ The adapter does not check whether a key has exited or been withdrawn. The conse
 The call then does two things:
 
 1. For each item of `registrations`, in array order, it reads the key's BLS public key from the staking module, builds a request with `SWEEP_THRESHOLD` and emits `PQRegistrationRequested`.
-2. It sends the batch to the PQ registration gateway in one call.
+2. It sends the batch to the PQ request gateway in one call.
 
 The call is atomic. If a check fails, or if the gateway or the registration contract reverts for any request, no request is sent and the caller loses only gas.
 
@@ -123,14 +123,14 @@ The adapter only reads from the staking module, so a registration works while th
 
 The adapter uses `PausableUntil`, with the same pause and resume functions as the gateway. While it is paused, `registerPQMaterial` reverts, and the other adapters keep working. A gateway pause stops all adapters.
 
-### Fork-consolidation adapter
+### PQ consolidation adapter
 
-The fork-consolidation adapter takes fork-consolidations from the holder of `REGISTER_FORK_CONSOLIDATION_ROLE`. It keeps three immutable values: the address of `LidoLocator` and two staking module IDs. The first ID is that of the target staking module, whose validators are targets and sources. The second is that of a second source staking module, whose validators are only sources. It reads each staking module's address from `StakingRouter`, which it finds through `LidoLocator`. It reads the target staking module's keys through the `BaseModule` interface and the second source staking module's keys through the `NodeOperatorsRegistry` interface. It reads the gateway's address the same way as a PQ registration adapter.
+The PQ consolidation adapter takes fork-consolidations from the holder of `REGISTER_PQ_CONSOLIDATION_ROLE`. It keeps three immutable values: the address of `LidoLocator` and two staking module IDs. The first ID is that of the target staking module, whose validators are targets and sources. The second is that of a second source staking module, whose validators are only sources. It reads each staking module's address from `StakingRouter`, which it finds through `LidoLocator`. It reads the keys of both staking modules through the `IStakingModule` interface. It reads the gateway's address the same way as a PQ registration adapter.
 
 The second source staking module is optional. If the adapter is deployed with zero as its ID, it accepts only sources of the target staking module.
 
 ```solidity
-struct ForkConsolidation {
+struct PQConsolidation {
     uint256 sourceModuleId;
     uint256 sourceNodeOperatorId;
     uint256 sourceKeyIndex;
@@ -138,28 +138,28 @@ struct ForkConsolidation {
     uint256 targetKeyIndex;
 }
 
-function registerForkConsolidations(
-    ForkConsolidation[] calldata forkConsolidations
+function registerPQConsolidations(
+    PQConsolidation[] calldata pqConsolidations
 ) external;
 ```
 
 The target's node operator ID belongs to the target staking module. Key indexes are indexes in the node operator's key list.
 
-Only a holder of `REGISTER_FORK_CONSOLIDATION_ROLE` can call `registerForkConsolidations`. The call requires all of the following:
+Only a holder of `REGISTER_PQ_CONSOLIDATION_ROLE` can call `registerPQConsolidations`. The call requires all of the following:
 
-- `forkConsolidations` is not empty and contains no source twice, where a source is its module ID, node operator ID and key index.
+- `pqConsolidations` is not empty and contains no source twice, where a source is its module ID, node operator ID and key index.
 - Each source module ID is that of the target staking module, or that of the second source staking module if the adapter keeps a nonzero one.
 - Each source key index and each target key index is lower than its node operator's number of deposited keys.
 
-For each item, in array order, the adapter reads both BLS public keys and emits `ForkConsolidationRequested`. Several items can name the same target. It then sends the batch to the gateway in one call to `addPQConsolidationRequests`.
+For each item, in array order, the adapter reads both BLS public keys and emits `PQConsolidationRequested`. Several items can name the same target. It then sends the batch to the gateway in one call to `addPQConsolidationRequests`.
 
 The adapter puts no limit on which keys consolidate into which. It does not check that the target is another validator, active and registered for itself: the consensus layer ignores a fork-consolidation that fails these checks. The role holder should send a fork-consolidation only after the consensus layer holds the target's own registration. The role holder should also check on the consensus layer that the target's withdrawal address is `WithdrawalVault`. It should not make a target the source of another fork-consolidation. It should only use a source that has activated by the migration fork, is not slashed and has not initiated an exit: the migration fork ignores a fork-consolidation from any other source. It should also keep each target and all its sources, including those of pending EIP-7251 consolidations, below the target's sweep threshold, with a margin for rewards. The migration fork applies the pending EIP-7251 consolidations first. It moves only as much of a source's balance as fits below that threshold, and the rest waits until the source becomes withdrawable ([consensus-specs, Izar, `process_consolidations`][izar-process-consolidations]).
 
 The adapter uses `PausableUntil`, like a PQ registration adapter.
 
-### PQ registration gateway
+### PQ request gateway
 
-The PQ registration gateway is a new contract in Lido core. One gateway serves all adapters, and nothing else can call the two new entry points of `WithdrawalVault`. It reads addresses and pauses the same way `TriggerableWithdrawalsGateway` does ([LIP-30][lip-30]).
+The PQ request gateway is a new contract in Lido core. One gateway serves all adapters, and nothing else can call the two new entry points of `WithdrawalVault`. It reads addresses and pauses the same way `TriggerableWithdrawalsGateway` does ([LIP-30][lip-30]).
 
 ```solidity
 function addPQRegistrationRequests(
@@ -184,7 +184,7 @@ While the gateway is paused, both functions revert. A pause does not touch the r
 The registration contract records its caller as the request's source address, so `WithdrawalVault` has to call the registration contract itself. Its two new entry points follow the ones it has for withdrawal requests and EIP-7251 consolidation requests.
 
 ```solidity
-address public immutable PQ_REGISTRATION_GATEWAY;
+address public immutable PQ_REQUEST_GATEWAY;
 address public immutable PQ_REGISTRATION_REQUEST;
 
 function addPQRegistrationRequests(
@@ -200,21 +200,21 @@ function addPQConsolidationRequests(
 ) external;
 ```
 
-Only `PQ_REGISTRATION_GATEWAY` can call the two entry points. Each sends the requests through the [request library](#request-library).
+Only `PQ_REQUEST_GATEWAY` can call the two entry points.
 
-### Request library
+### Sending requests
 
-`WithdrawalVault` sends both kinds of request through a library of internal functions.
+`WithdrawalVault` sends both kinds of request. The code is in its base contract `WithdrawalVaultEIP7685`, next to the EIP-7002 and EIP-7251 requests.
 
 - **Address.** `PQ_REGISTRATION_REQUEST` is `VALIDATOR_PQ_REGISTRATION_REQUEST_PREDEPLOY_ADDRESS` of [EIP-8483][eip-8483].
-- **Lengths.** The library checks that every BLS public key, every PQ material and every proof of possession has the length that [EIP-8483][eip-8483] gives it. It also checks that the arrays of one call have the same length and are not empty.
-- **Requests.** The library reverts if the registration contract has no code at its address, because a call to such an address would succeed. For each request, the library calls the registration contract without value, with the calldata that [EIP-8483][eip-8483] defines for its kind. If a call fails, the library reverts with the calldata of the failed request.
+- **Lengths.** `WithdrawalVault` checks that every BLS public key, every PQ material and every proof of possession has the length that [EIP-8483][eip-8483] gives it. It also checks that the arrays of one call have the same length and are not empty.
+- **Requests.** `WithdrawalVault` reverts if the registration contract has no code at its address, because a call to such an address would succeed. For each request, it calls the registration contract without value, with the calldata that [EIP-8483][eip-8483] defines for its kind. If a call fails, it reverts with the calldata of the failed request.
 
 So a call of either kind reverts until the registration contract is deployed. It also reverts while the registration contract's queue is disabled, a state that EIP-8483 reserves for the migration fork ([EIP-8483, "System call"][eip-8483-system-call]).
 
 ### Events
 
-A request produces two events: `PQRegistrationRequested` or `ForkConsolidationRequested` from the adapter, and `PQRegistrationRequestAdded` from `WithdrawalVault`. Within one call, both follow the order of the adapter's input array, so a reader can match them. The gateway emits no event for a request.
+A request produces two events, one from the adapter and one from `WithdrawalVault`: `PQRegistrationRequested` and `PQRegistrationRequestAdded` for a registration, `PQConsolidationRequested` and `PQConsolidationRequestAdded` for a fork-consolidation. Within one call, both follow the order of the adapter's input array, so a reader can match them. The gateway emits no event for a request.
 
 **PQ registration adapter**
 
@@ -224,10 +224,10 @@ event PQRegistrationRequested(uint256 indexed nodeOperatorId, uint256 keyIndex);
 event RegistrantSet(uint256 indexed nodeOperatorId, address indexed owner, address registrant);
 ```
 
-**Fork-consolidation adapter**
+**PQ consolidation adapter**
 
 ```solidity
-event ForkConsolidationRequested(
+event PQConsolidationRequested(
     uint256 indexed sourceModuleId,
     uint256 indexed sourceNodeOperatorId,
     uint256 sourceKeyIndex,
@@ -240,13 +240,15 @@ event ForkConsolidationRequested(
 
 ```solidity
 event PQRegistrationRequestAdded(bytes indexed blsPubkey, bytes request);
+
+event PQConsolidationRequestAdded(bytes indexed sourceBLSPubkey, bytes request);
 ```
 
-The event is in the ABI of `WithdrawalVault`. `blsPubkey` is the BLS public key of the validator, or of the source of a fork-consolidation. `request` is the exact calldata sent to the registration contract.
+Both events are in the ABI of `WithdrawalVault`. `blsPubkey` is the BLS public key of the validator, and `sourceBLSPubkey` is that of the source of a fork-consolidation. `request` is the exact calldata sent to the registration contract.
 
 ### Freeze before the migration fork
 
-A pauser committee that the DAO sets is the only pauser of the gateway and the adapters. Before the migration fork, it pauses them with `pauseUntil` in two steps: first every PQ registration adapter, then the gateway. Between the two steps, the fork-consolidation adapter still works, and no node operator can replace a fork-consolidation. The DAO vote that ships this LIP approves how long before the migration fork each step comes. Both pauses last until after the migration fork.
+A pauser committee that the DAO sets is the only pauser of the gateway and the adapters. Before the migration fork, it pauses them with `pauseUntil` in two steps: first every PQ registration adapter, then the gateway. Between the two steps, the PQ consolidation adapter still works, and no node operator can replace a fork-consolidation. The DAO vote that ships this LIP approves how long before the migration fork each step comes. Both pauses last until after the migration fork.
 
 Only `WithdrawalVault` can send requests for the staking modules' validators, so the gateway pause freezes their registrations. Once the consensus layer has processed the last queued Lido request and that block is finalized, their registrations cannot change before the migration fork. A registration counts at the migration fork only if it is finalized ([consensus-specs, Izar, `upgrade_validators_to_izar`][izar-upgrade-validators]). So the gateway pause must leave time for the queued requests: the consensus layer has to process them before it stops processing registration requests, and finalize them before the migration fork. Lido proves the registrations after the migration fork, as [LIP-49][lip-49] specifies.
 
@@ -258,8 +260,8 @@ Only `WithdrawalVault` can send requests for the staking modules' validators, so
 | `PAUSE_ROLE` | Gateway and every adapter | Pauser committee | Pause the contract |
 | `RESUME_ROLE` | Gateway and every adapter | Aragon Agent | Resume the contract |
 | `ADD_PQ_REGISTRATION_REQUEST_ROLE` | Gateway | Each PQ registration adapter | Call `addPQRegistrationRequests` |
-| `ADD_PQ_CONSOLIDATION_REQUEST_ROLE` | Gateway | The fork-consolidation adapter | Call `addPQConsolidationRequests` |
-| `REGISTER_FORK_CONSOLIDATION_ROLE` | Fork-consolidation adapter | Set by the DAO | Call `registerForkConsolidations` |
+| `ADD_PQ_CONSOLIDATION_REQUEST_ROLE` | Gateway | The PQ consolidation adapter | Call `addPQConsolidationRequests` |
+| `REGISTER_PQ_CONSOLIDATION_ROLE` | PQ consolidation adapter | Set by the DAO | Call `registerPQConsolidations` |
 
 ### Off-chain components
 
@@ -282,7 +284,7 @@ Before an operator interface sends the call, it should run the same checks as th
 #### Node operators
 
 - The PQ material and the proof of possession are public. They appear in the calldata and in `PQRegistrationRequestAdded`, and the PQ material also appears in the registration contract's log. The PQ material must not contain secret key material ([EIP-8483, "Public PQ material"][eip-8483-public-pq-material]).
-- A node operator should use a leanXMSS key for one validator on one chain only. The registration contract accepts a proof of possession at any leaf of the key, and a leaf must sign only once. The consensus layer ignores a request whose leanXMSS public key is in another validator's registration.
+- A node operator should use a leanXMSS key for one validator on one chain only. The registration contract accepts a proof of possession at any leaf of the key, and a leaf must sign only once. The consensus layer ignores a request whose leanXMSS public key is in another validator's registration. To rebuild a transaction, reuse the original proof of possession or sign at an unused leaf.
 
 ### Upgradability
 
@@ -291,15 +293,15 @@ The DAO controls every upgrade in this LIP.
 | Contract | Change | Upgrade path |
 |---|---|---|
 | PQ registration adapter | New contract, one for each staking module whose node operators register | Not upgradable, no proxy |
-| Fork-consolidation adapter | New contract | Not upgradable, no proxy |
-| PQ registration gateway | New contract | Not upgradable, no proxy |
+| PQ consolidation adapter | New contract | Not upgradable, no proxy |
+| PQ request gateway | New contract | Not upgradable, no proxy |
 | `WithdrawalVault` | New implementation with the two entry points and the gateway address. A new `finalizeUpgrade_vN` function raises its contract version by one | `WithdrawalsManagerProxy`, existing |
 
 The upgrades do not change any existing storage layout. `WithdrawalVault` gets two immutable values and no new storage.
 
-**A new adapter.** The DAO grants the old adapter's gateway role to the new adapter and revokes it from the old one. The registrants stay in the old adapter, so each owner address sets its registrant again. Adding the second source staking module later takes a new fork-consolidation adapter.
+**A new adapter.** The DAO grants the old adapter's gateway role to the new adapter and revokes it from the old one. The registrants stay in the old adapter, so each owner address sets its registrant again. Adding the second source staking module later takes a new PQ consolidation adapter. A new contract starts unpaused, so a replacement during the freeze must be paused in the same vote.
 
-**A new gateway.** `WithdrawalVault` keeps the gateway address as an immutable value. So replacing the gateway takes a new implementation of `WithdrawalVault` and role grants for the new gateway. The adapters read the new address from `WithdrawalVault`.
+**A new gateway.** `WithdrawalVault` keeps the gateway address as an immutable value. So replacing the gateway takes a new implementation of `WithdrawalVault` and role grants for the new gateway. The adapters read the new address from `WithdrawalVault`. A new contract starts unpaused, so a replacement during the freeze must be paused in the same vote.
 
 **Switch-off.** The registration path stops when the DAO revokes the gateway roles from the adapters, or when the registration contract's queue is disabled. Neither needs an upgrade.
 
@@ -327,32 +329,32 @@ A registration is secure only if six assumptions hold:
 - The registration contract verifies the proof of possession and records its caller as the source address.
 - An adapter that holds a gateway role takes each BLS public key from the deposited keys of a staking module.
 - A PQ registration adapter sends only its own sweep threshold.
-- The request library sends a registration only with the field lengths of EIP-8483.
+- `WithdrawalVault` sends a registration only with the field lengths of EIP-8483.
 - No two deposited keys have the same BLS public key. If two did, each of the two node operators could register PQ material for the same validator.
 
 ### Who can register
 
-The proof of possession ties the leanXMSS public key to the BLS public key and to the chain. It does not authorize the caller ([EIP-8483, "Authorization by source address"][eip-8483-authorization-by-source-address]). For a validator of a staking module the source address is `WithdrawalVault`, so the Lido contracts authorize the caller: a PQ registration adapter accepts only the node operator's owner address and its registrant, and the fork-consolidation adapter accepts only a holder of `REGISTER_FORK_CONSOLIDATION_ROLE`.
+The proof of possession ties the leanXMSS public key to the BLS public key and to the chain. It does not authorize the caller ([EIP-8483, "Authorization by source address"][eip-8483-authorization-by-source-address]). For a validator of a staking module the source address is `WithdrawalVault`, so the Lido contracts authorize the caller: a PQ registration adapter accepts only the node operator's owner address and its registrant, and the PQ consolidation adapter accepts only a holder of `REGISTER_PQ_CONSOLIDATION_ROLE`.
 
 Copying a request from the calldata does not help a third party. The consensus layer ignores a copy sent from a different source address. The registration contract rejects a copy made for a different validator, because the proof of possession covers the BLS public key.
 
 ### A stolen owner address or registrant
 
-A thief who holds a node operator's owner address or registrant can register their own PQ material for that node operator's validators. After the migration fork, the thief signs for those validators and can get them slashed, but cannot withdraw the stake. The thief cannot change the sweep threshold or send a fork-consolidation.
+A thief who holds a node operator's owner address or registrant can register their own PQ material for that node operator's validators. After the migration fork, the thief signs for those validators and can get them slashed, but cannot withdraw the stake. The thief cannot change the sweep threshold or send a fork-consolidation. A holder of a staking module's `OPERATOR_ADDRESSES_ADMIN_ROLE` can change an owner address, and so can take over registering too.
 
 If the registrant is stolen, the node operator sets a new registrant and registers again. If the owner address is stolen, the thief can do the same and the last request wins, so the node operator exits the validators. An exit does not remove the thief's registration, and the consensus layer ignores a new request for an exiting validator. So the thief can still get a validator slashed if it is not withdrawable by the migration fork. In the last blocks before the PQ registration adapters pause for the [freeze](#freeze-before-the-migration-fork), there is no time for that. After that pause, neither the node operator nor the thief can change the registration.
 
 ### A holder of a gateway role
 
-A contract that holds `ADD_PQ_REGISTRATION_REQUEST_ROLE` can send a registration for any validator whose withdrawal address is `WithdrawalVault`, with any sweep threshold. A registration needs only a valid proof of possession for a leanXMSS key that the sender chooses. So the role controls the registration of every such validator with `0x01` or `0x02` withdrawal credentials. A contract that holds `ADD_PQ_CONSOLIDATION_REQUEST_ROLE` can send a fork-consolidation of any such validator into any other validator, including one whose withdrawal address is not `WithdrawalVault`. The gateway does not check the target, so only the fork-consolidation adapter limits the targets to deposited keys of the target staking module. Neither role has a rate limit or is limited to one staking module. The DAO grants both roles, and only to the adapters.
+A contract that holds `ADD_PQ_REGISTRATION_REQUEST_ROLE` can send a registration for any validator whose withdrawal address is `WithdrawalVault`, with any sweep threshold. A registration needs only a valid proof of possession for a leanXMSS key that the sender chooses. So the role controls the registration of every such validator with `0x01` or `0x02` withdrawal credentials. A contract that holds `ADD_PQ_CONSOLIDATION_REQUEST_ROLE` can send a fork-consolidation of any such validator into any other validator, including one whose withdrawal address is not `WithdrawalVault`. The gateway does not check the target, so only the PQ consolidation adapter limits the targets to deposited keys of the target staking module. Neither role has a rate limit or is limited to one staking module. The DAO grants both roles, and only to the adapters.
 
-A wrong request is public and has no effect before the migration fork. The DAO can revoke the role, and the pauser committee can pause the gateway. Neither removes a request that the consensus layer already holds: only a new request for the same validator replaces it.
+A wrong request is public and changes neither signing authority nor stake before the migration fork. The DAO can revoke the role, and the pauser committee can pause the gateway. Neither removes a request that the consensus layer already holds: only a new request for the same validator replaces it.
 
 ### Fork-consolidations
 
-A node operator cannot send a fork-consolidation. A PQ registration adapter reaches only `addPQRegistrationRequests`, and the registration contract rejects a registration whose PQ material starts with 32 zero bytes. The registration contract tells the two kinds of request apart by the length of the calldata. The request library checks the length of every field, so the calldata of a registration never has the length of a fork-consolidation. Otherwise a node operator could consolidate its validator into any registered validator, of any node operator or staking module, and move stake out of its bond's coverage at the migration fork.
+A node operator cannot send a fork-consolidation. A PQ registration adapter reaches only `addPQRegistrationRequests`, and the registration contract rejects a registration whose PQ material starts with 32 zero bytes. The registration contract tells the two kinds of request apart by the length of the calldata. `WithdrawalVault` checks the length of every field, so the calldata of a registration never has the length of a fork-consolidation. Otherwise a node operator could consolidate its validator into any registered validator, of any node operator or staking module, and move stake out of its bond's coverage at the migration fork.
 
-A holder of `REGISTER_FORK_CONSOLIDATION_ROLE` can consolidate any deposited key of the source staking modules into any deposited key of the target staking module. Such a fork-consolidation replaces the validator's own registration. A wrong one makes the validator exit at the migration fork or moves its stake to another node operator's validator. A node operator can replace a fork-consolidation of its own validator by registering PQ material for it, if its staking module has a PQ registration adapter. The pauser committee can pause the fork-consolidation adapter alone.
+A holder of `REGISTER_PQ_CONSOLIDATION_ROLE` can consolidate any deposited key of the source staking modules into any deposited key of the target staking module. Such a fork-consolidation replaces the validator's own registration. A wrong one makes the validator exit at the migration fork or moves its stake to another node operator's validator. A node operator can replace a fork-consolidation of its own validator by registering PQ material for it, if its staking module has a PQ registration adapter and neither that adapter nor the gateway is paused. The pauser committee can pause the PQ consolidation adapter alone.
 
 A fork-consolidation is applied only if its target is registered for itself at the migration fork and has not initiated an exit. The target fails this check when it initiates an exit, becomes the source of an EIP-7251 consolidation or gets a fork-consolidation of its own. Every validator consolidated into that target then exits at the migration fork as unregistered, unless the validator registers for itself again, or the target, in the last case, registers for itself again before it. A fork-consolidation is also ignored if its source has not activated by the migration fork, is slashed or has initiated an exit, and the source then counts as unregistered ([consensus-specs, Izar, `process_consolidations`][izar-process-consolidations]). A fork-consolidation moves only as much of its source's balance as fits below the target's sweep threshold, which the migration fork takes from the target's own registration before it applies any fork-consolidation. The source exits at the migration fork in any case. The rest of its balance waits until the source becomes withdrawable, 16384 epochs (about 73 days) later ([consensus-specs, Izar, `initiate_legacy_validator_exits`][izar-legacy-exits]).
 
@@ -379,7 +381,7 @@ A request is ignored, for example, when the consensus layer processes it before 
 ## Known Issues
 
 - **Validators without a registration.** How Lido handles validators whose node operators do not register is the subject of future LIPs. The [freeze before the migration fork](#freeze-before-the-migration-fork) settles the registrations themselves.
-- **Staking modules without a PQ registration adapter.** Their node operators cannot register PQ material. Simple DVT validators can be consolidated into Curated Module v2 through the fork-consolidation adapter, if the DAO chooses it. The plan for these staking modules is out of scope of this LIP.
+- **Staking modules without a PQ registration adapter.** Their node operators cannot register PQ material. Simple DVT validators can be consolidated into Curated Module v2 through the PQ consolidation adapter, if the DAO chooses it. The plan for these staking modules is out of scope of this LIP.
 - **Accounting after a fork-consolidation.** How the staking modules account for a validator consolidated at the migration fork is the subject of future LIPs.
 - **stVaults are out of scope.** A `StakingVault` is the withdrawal address of its validators, so it sends the request itself ([LIP-47][lip-47]).
 - **No notice to the node operator.** A node operator can miss an ignored request. It can also miss a registration that somebody else made.
