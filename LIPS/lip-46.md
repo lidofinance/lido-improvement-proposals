@@ -45,7 +45,7 @@ A validator without a registration exits at the migration fork ([consensus-specs
 
 A registration passes through four contracts in one transaction (Figure 1).
 
-![The registration paths. The owner address or the registrant calls the PQ registration adapter, and an address appointed by the DAO calls the PQ consolidation adapter. Each adapter reads the keys from the staking modules, and the PQ registration adapter also reads the owner address. Each adapter calls the PQ request gateway, which calls WithdrawalVault, which calls the registration contract. Later, the consensus layer accepts or ignores each request.](./assets/lip-46/registration_paths.png)
+![The registration paths. The owner address or the registrant calls the PQ registration adapter, and an address appointed by the DAO calls the PQ consolidation adapter. Each adapter reads the keys from its staking module, and the PQ registration adapter also reads the owner address. Each adapter calls the PQ request gateway, which calls WithdrawalVault, which calls the registration contract. Later, the consensus layer accepts or ignores each request.](./assets/lip-46/registration_paths.png)
 
 *Figure 1. Registration paths.*
 
@@ -107,7 +107,7 @@ Only the node operator's owner address can call `setRegistrant`. The adapter sto
 `registerPQMaterial` requires all of the following:
 
 - `msg.sender` is the node operator's owner address or its registrant.
-- `registrations` is not empty, and its key indexes are in strictly increasing order, so no key index appears twice.
+- `registrations` is not empty, and its key indices are in strictly increasing order, so no key index appears twice.
 - Each key index is lower than the node operator's number of deposited keys.
 
 The adapter does not check whether a key has exited or been withdrawn. The consensus layer ignores a request for a validator that has initiated an exit, and the caller loses the gas.
@@ -140,7 +140,7 @@ function registerPQConsolidations(
 ) external;
 ```
 
-Key indexes are indexes in the node operator's key list.
+Key indices are indices in the node operator's key list.
 
 Only a holder of `REGISTER_PQ_CONSOLIDATION_ROLE` can call `registerPQConsolidations`. The call requires all of the following:
 
@@ -155,7 +155,7 @@ The adapter uses `PausableUntil`, like a PQ registration adapter.
 
 ### PQ request gateway
 
-The PQ request gateway is a new contract in Lido core. One gateway serves all adapters, and nothing else can call the two new entry points of `WithdrawalVault`. It reads addresses and pauses the same way `TriggerableWithdrawalsGateway` does ([LIP-30][lip-30]).
+The PQ request gateway is a new contract in Lido core. One gateway serves all adapters, and nothing else can call the two new entry points of `WithdrawalVault`. Like `TriggerableWithdrawalsGateway` ([LIP-30][lip-30]), it reads the `WithdrawalVault` address from `LidoLocator` and can be paused.
 
 ```solidity
 function addPQRegistrationRequests(
