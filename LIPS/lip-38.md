@@ -1,18 +1,16 @@
 ---
 lip: 38
-title: "Withdrawals Oracle and Active Rebalancing"
+title: "Withdrawals Oracle"
 status: WIP
 author: Raman Siamionau (@F4ever), Dmitry Gusakov (@dgusakov), Maksim Kuraian (@mkurayan)
 discussions-to: <Create a new thread on https://research.lido.fi/ and drop the link here>
 created: 2026-06-26
-updated: 2026-12-21
+updated: 2026-12-24
 ---
 
 ## Simple Summary
 
 This proposal changes how the Lido protocol pulls stake back from validators. Instead of relying on Node Operators to pre-sign exit messages and run software to broadcast them, the protocol requests withdrawals directly from the withdrawal credentials contract using [EIP-7002](https://eips.ethereum.org/EIPS/eip-7002). Partial withdrawals are supported so that, in most cases, validators' balance can be reduced without a need for a full exit. Node Operators no longer need to maintain exit messages or run ejector software. Two now-unnecessary mechanisms are also removed: exit delay verification with late-exit penalties, and exit requests hash delivery via EasyTrack.
-
-This proposal also introduces **Active Rebalancing**: a controlled, rate-limited way to move stake away from Curated Module v2 operators above their target share, instead of waiting for deposits and withdrawals to even it out.
 
 ## Abstract
 
@@ -20,7 +18,7 @@ We propose to rework the Validators Exit Bus Oracle (VEBO), on-chain and off-cha
 
 **On-chain**, we add a new **`TriggerableWithdrawalsBus` contract** that stores a **FIFO queue** of withdrawal request intents (partial and full), appended by the WO on each Oracle report. Anyone can call a public function on the queue to process requests in order and send them through the `TriggerableWithdrawalsGateway` (TWG) to the EIP-7002 predeploy. The proposal also removes two mechanisms of the Triggerable Withdrawals framework ([LIP-30](./lip-30.md)) that the new flow makes redundant: exit delay verification with late-exit penalties, and exit requests hash delivery via EasyTrack.
 
-**Off-chain**, we rework the exit-ordering logic so it selects both which validators to exit and the withdrawal amount per validator. This adds support for **partial withdrawal requests** — preferring PWRs against `0x02` validators and falling back to FWRs where PWRs are not applicable — and for **Active Rebalancing**: additional, rate-limited exits against CMv2 operators whose `currentStake` exceeds their `targetStake`, moving the module toward its target distribution.
+**Off-chain**, we rework the exit-ordering logic so it selects both which validators to exit and the withdrawal amount per validator. This adds support for **partial withdrawal requests** — preferring PWRs against `0x02` validators and falling back to FWRs where PWRs are not applicable.
 
 ## Motivation
 
@@ -42,10 +40,6 @@ EIP-7002 lets the protocol trigger withdrawals from the execution layer using va
 - **Removes the need** for operators to maintain pre-signed exit messages and run dedicated Validator Ejector software.
 - Enables simple **full exits** via EIP-7002, without unpacking exit data from a VEBO report.
 
-### Why active rebalancing
-
-Today, stake redistribution across Node Operators and modules happens mostly through organic inflows (new deposits) and outflows (withdrawal demand). The two existing levers beyond this flow serve other purposes: the **boosted exit mode** of the operator target limit ([LIP-25](./lip-25.md)) is a measure for offboarding an operator, and the **deposit reserve** ([LIP-35](./lip-35.md)) is a static mechanism for guaranteeing a stable flow of deposits to a dedicated module, as with the CMv2 onboarding. Neither can pull an over-target CMv2 operator back toward its target stake on a controlled schedule. For CMv2 we need a mechanism that can deliberately move the module toward its target distribution while staying compatible with the regular withdrawal and deposit flow. The WO flow makes such a mechanism natural to express: rebalancing is simply additional, rate-limited exit demand against over-target operators.
-
 ## Specification
 
 ![withdrawal_intents](./assets/lip-38/withdrawal_intents.png)
@@ -58,10 +52,9 @@ With the transition to EIP-7002 usage for stake withdrawals, two mechanisms intr
 
 #### Oracle withdrawals flow
 
-1. **The off-chain Oracle computes withdrawal request intents.** The Oracle daemon reads its parameters from `OracleDaemonConfig` and builds the ordered list of withdrawal request intents — each a PWR against a `0x02` validator or an FWR — in three sequential phases:
+1. **The off-chain Oracle computes withdrawal request intents.** The Oracle daemon reads its parameters from `OracleDaemonConfig` and builds the ordered list of withdrawal request intents — each a PWR against a `0x02` validator or an FWR — in two sequential phases:
     - Phase 1 — cover regular **withdrawal-queue demand**;
-    - Phase 2 — issue **forced validator exits**;
-    - Phase 3 — add **active rebalancing** within CMv2. Phase 3 is optional and can be switched off (leaving only Phases 1–2).
+    - Phase 2 — issue **forced validator exits**.
 2. **The off-chain Oracle submits the report to the WO contract.** On submission, the WO:
     - checks the report's total requested withdrawal balance in ETH against the [sanity checker limit](#oraclereportsanitychecker), weighing each PWR at its `amount` and each FWR at the max-EB weight for its module's WC type (see [OracleReportSanityChecker](#oraclereportsanitychecker));
     - retrieves the validators' public keys from the modules via the `StakingRouter` using their key indices and, for every PWR, checks that the target module has `partialWithdrawalsAllowed` set;
@@ -109,13 +102,13 @@ We are updating the `TriggerableWithdrawalsGateway`. Its single global count-bas
 - **PWR limit, in ETH.** A PWR withdraws exactly `amountGwei`, so the stake it moves is known on-chain and the limit can bound it precisely.
 - **FWR limit, in validators.** The stake an FWR moves is the validator's balance, which the TWG cannot see — it ranges from ~32 ETH (`0x01`) to 2048 ETH (`0x02`). Counting FWRs in validators avoids weighing every FWR at a worst-case 2048 ETH, which would overstate a `0x01` exit ~64× and let a few FWRs drain the budget for PWRs.
 
-### Off-chain Oracle: ordering and rebalancing logic
+### Off-chain Oracle: ordering logic
 
-Per report, the Oracle produces the ordered list of withdrawal request intents. It runs the exit-order iterator ([`exit_order_iterator.py`](https://github.com/lidofinance/lido-oracle/blob/f352b8552b717ebf8ecaf3bd0f5cf6785909ec17/src/services/exit_order_iterator.py#L106)) — generalized from "pick the next validators to fully exit" to "pick the next validators and the amount (PWR/FWR) to withdraw" — across **three sequential phases**, each with its own demand source.
+Per report, the Oracle produces the ordered list of withdrawal request intents. It runs the exit-order iterator ([`exit_order_iterator.py`](https://github.com/lidofinance/lido-oracle/blob/f352b8552b717ebf8ecaf3bd0f5cf6785909ec17/src/services/exit_order_iterator.py#L106)) — generalized from "pick the next validators to fully exit" to "pick the next validators and the amount (PWR/FWR) to withdraw" — across **two sequential phases**, each with its own demand source.
 
 #### Shared iterator mechanics
 
-All three phases reuse the same machinery. It is driven by one governance-tunable parameter, stored in the `OracleDaemonConfig` smart contract so it can be changed without an Oracle release:
+Both phases reuse the same machinery. It is driven by one governance-tunable parameter, stored in the `OracleDaemonConfig` smart contract so it can be changed without an Oracle release:
 
 - **`EXIT_ITERATION_CHUNK`** (default **32 ETH**) — the fixed unit of demand the iterator allocates per step.
 
@@ -139,7 +132,7 @@ A PWR added earlier in **this report** does not block an FWR. If a validator wit
 
 **Exit-eligibility floor for freshly activated validators.** The CL silently drops any EIP-7002 withdrawal request — PWR or FWR — for a validator that has not yet been active for `SHARD_COMMITTEE_PERIOD` (256 epochs, ~27.3 hours) since its `activation_epoch`. The iterator MUST NOT select such a validator for withdrawal in any phase. This affects selection only: a validator still inside its `SHARD_COMMITTEE_PERIOD` window continues to count normally toward all stake and weight accounting.
 
-**Per-report exit limit.** The iterator stops adding requests when the report's total exit balance (`max_current_exit_balance`) reaches the per-report [sanity checker limit](#oraclereportsanitychecker). All three phases share this limit. Requests are weighed with the **same formula as the on-chain sanity check** — `amount` for a PWR, and max-EB weight for the module's WC type for an FWR. Independently, the iterator stops once the report holds 200 records (see [WithdrawalsOracle](#withdrawalsoracle)).
+**Per-report exit limit.** The iterator stops adding requests when the report's total exit balance (`max_current_exit_balance`) reaches the per-report [sanity checker limit](#oraclereportsanitychecker). Both phases share this limit. Requests are weighed with the **same formula as the on-chain sanity check** — `amount` for a PWR, and max-EB weight for the module's WC type for an FWR. Independently, the iterator stops once the report holds 200 records (see [WithdrawalsOracle](#withdrawalsoracle)).
 
 #### Income prediction
 
@@ -221,10 +214,26 @@ Phase 1 covers the current **withdrawal-queue (WQ) demand**, preferring PWRs ove
 1. **Forced-exit deviation** — operators over a force-exit limit first, by how far `currentValidators − targetValidators` exceeds the threshold. While an operator is over its force-exit limit, its selected validators are always exited with an **FWR**, skipping predicates 5–6 (see [Forced exits are FWR-only](#shared-iterator-mechanics)).
 2. **Soft-exit deviation** — same idea for soft-exit limits, after forced exits.
 3. **Module exit-share deviation** — modules above their `priorityExitShareThreshold` (set in the `StakingRouter`, relative to total protocol balance) get elevated priority.
-4. **Target-stake deviation** — operators furthest **above** their target stake exit first, where `targetStake = moduleStake × operatorWeight / moduleTotalWeight`. Operator weights come from [LIP-35](./lip-35.md): read on-chain via `getOperatorWeights` for CMv2, aggregated via the Meta Registry for CMv1, and a uniform baseline weight elsewhere. For non-CMv2 modules, this criterion uses the module's and operator's own stake, with `externalStake = 0`.
+4. **Target-stake deviation** — operators furthest **above** their target stake exit first, where `targetStake = moduleStake × operatorWeight / moduleTotalWeight`. Operator weights come from [LIP-35](./lip-35.md): read on-chain via `getOperatorWeights` for CMv2, aggregated via the Meta Registry for CMv1, and a uniform baseline weight elsewhere. For CMv2, the stake and weight definitions are given in [Target stake in CMv2](#target-stake-in-cmv2). For non-CMv2 modules, this criterion uses the module's and operator's own stake, with `externalStake = 0`.
 5. **Already-requested validators** — validators that already have PWR demand allocated to them **within this report** rank first, but only while their remaining balance stays PWR-eligible (at least 33 ETH). This concentrates exited balance into as few validators as possible, taking more balance from one validator before moving to the next.
 6. **Smallest PWR-eligible validator** — among the operator's PWR-eligible validators, prefer the one with the **smallest balance that is greater than or equal to 33 ETH** and take a PWR from it. This leaves the validator active. Since top-ups fill the oldest validators first, this drains the partially filled validator first and keeps fully topped-up validators at the cap, where their rewards keep being skimmed. Ties are broken by the lowest validator index.
 7. **Oldest validator (FWR)** — only if the operator has no PWR-eligible validator: the validator with the lowest validator index among those with no in-flight PWR, exited with an FWR.
+
+##### Target stake in CMv2
+
+Criterion 4 for CMv2 uses the following definitions:
+
+The calculation works **per CMv2 node operator id**. It uses the same weights and the same split of the `OperatorGroup`'s external (CMv1) stake as the CMv2 deposit allocator ([LIP-33 Meta Registry](./lip-33.md#meta-operators-registry)), but measures stake from the CL state at `refSlot`. The allocator counts external stake as 32 ETH per active CMv1 validator and CMv2 stake by the balances tracked in the module ([LIP-42](./lip-42.md#new-balance-tracking-mechanism-for-cmv2)), so the two can differ for a short time, for example while a CMv1 exit is in flight.
+
+- **`operatorWeight`** — the operator's **effective** weight `ew_i = w_i × share_i / 10,000`, as returned by `getOperatorWeights` ([LIP-35](./lip-35.md)).
+- **`moduleTotalWeight`** — the sum of `operatorWeight` over all operators of the module.
+- **`externalStake`** — the operator's share of its group's external stake, `es_i = totalExternalStake × ew_i / Σ ew_group`. `0` for an operator whose group has no external operators.
+- **`totalExternalStake`** — the active CMv1 balance of the group's `ExternalOperator` records ([LIP-33](./lip-33.md#accounting-for-the-external-stake)) **minus their in-flight withdrawals**, counted per validator by the [In-flight withdrawals](#in-flight-withdrawals) rules **without the horizon `T`**, including requests added earlier in this report.
+- **`currentStake`** = active CMv2 balance − in-flight withdrawals + incoming deposits + `externalStake`, where:
+  - **in-flight withdrawals** are counted per validator by the [In-flight withdrawals](#in-flight-withdrawals) rules **without the horizon `T`**, including requests added earlier in this report, and only for validators included in the active balance;
+  - **incoming deposits** are the operator's deposits and top-ups in CL `pending_deposits` at `refSlot`.
+- **`moduleStake`** — the sum of `currentStake` over all operators of the module.
+- **`targetStake`** = `moduleStake × operatorWeight / moduleTotalWeight`.
 
 #### Phase 2 — Forced validator exits
 
@@ -232,113 +241,6 @@ After WQ demand is covered, the iterator satisfies any not-yet-fulfilled **force
 
 1. **Forced-exit deviation** — operators over a force-exit limit first, by how far `currentValidators − targetValidators` exceeds the threshold.
 2. **Lowest validator index** — within an operator, ascending validator index, skipping validators with an in-flight PWR.
-
-#### Phase 3 — Active rebalancing
-
-This phase applies **only to the CMv2 staking module** and adds exit demand against operators drifting above their target stake, pushing the module back toward its target distribution.
-
-**Data model.** Phase 3 and Phase 1 criterion 4 for CMv2 use the following definitions:
-
-Rebalancing works **per CMv2 node operator id**. It uses the same weights and the same split of the `OperatorGroup`'s external (CMv1) stake as the CMv2 deposit allocator ([LIP-33 Meta Registry](./lip-33.md#meta-operators-registry)), but measures stake from the CL state at `refSlot`. The allocator counts external stake as 32 ETH per active CMv1 validator and CMv2 stake by the balances tracked in the module ([LIP-42](./lip-42.md#new-balance-tracking-mechanism-for-cmv2)), so the two can differ for a short time, for example while a CMv1 exit is in flight.
-
-- **`operatorWeight`** — the operator's **effective** weight `ew_i = w_i × share_i / 10,000`, as returned by `getOperatorWeights` ([LIP-35](./lip-35.md)).
-- **`moduleTotalWeight`** — the sum of `operatorWeight` over operators participating in the calculation, **excluding** operators inside the grace period (see the grace period below).
-- **`externalStake`** — the operator's share of its group's external stake, `es_i = totalExternalStake × ew_i / Σ ew_group`. `0` for an operator whose group has no external operators.
-- **`totalExternalStake`** — the active CMv1 balance of the group's `ExternalOperator` records ([LIP-33](./lip-33.md#accounting-for-the-external-stake)) **minus their in-flight withdrawals**, counted per validator by the [In-flight withdrawals](#in-flight-withdrawals) rules **without the horizon `T`**, including requests added earlier in this report.
-- **`currentStake`** = active CMv2 balance − in-flight withdrawals + incoming deposits + `externalStake`, where:
-  - **in-flight withdrawals** are counted per validator by the [In-flight withdrawals](#in-flight-withdrawals) rules **without the horizon `T`**, including requests added earlier in this report, and only for validators included in the active balance;
-  - **incoming deposits** are the operator's deposits and top-ups in CL `pending_deposits` at `refSlot`.
-- **`moduleStake`** — the sum of `currentStake` over participating operators, **excluding** operators inside the grace period.
-- **`moduleInTransit`** — the part of the protocol's ETH in transit that is expected to be deposited into CMv2 (see [ETH-in-transit budget](#eth-in-transit-budget)). Used **only in Phase 3**, and computed once at its start.
-- **`targetStake`** = `(moduleStake + moduleInTransit) × operatorWeight / moduleTotalWeight` in Phase 3. Phase 1 criterion 4 uses `moduleStake × operatorWeight / moduleTotalWeight`, without `moduleInTransit`.
-- **Exit source.** External stake counts toward `currentStake`, but rebalancing exits only the operator's **CMv2** validators. If an operator's excess over `targetStake` is larger than its CMv2 stake, rebalancing can exit at most its CMv2 stake, and the rest of the excess stays.
-- **Request types.** All CMv2 validators use `0x02` credentials; rebalancing prefers PWRs but **issues an FWR** for an operator that has no PWR-eligible validator (see [PWR vs. FWR selection](#shared-iterator-mechanics)).
-
-| `OracleDaemonConfig` key                 | Type          | Meaning                                                                                                                                                   |
-|------------------------------------------|---------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `ACTIVE_REBALANCING_ENABLED`             | bool          | Global on/off for Phase 3.                                                                                                                                |
-| `ACTIVE_REBALANCING_RATE_LIMIT`          | uint (ETH)    | Max stake that may exit for rebalancing in one WO report.                                                                                                 |
-| `ACTIVE_REBALANCING_OPERATOR_EXCESS_BP`  | uint (bp)     | Operator-level trigger: `currentStake` over `targetStake` as a share of `targetStake`.                                                                    |
-| `ACTIVE_REBALANCING_MODULE_EXCESS_BP`    | uint (bp)     | Module-level trigger: the sum of over-target stake across all operators as a share of total module stake.                                                 |
-| `ACTIVE_REBALANCING_GRACE_PERIOD_EPOCHS` | uint (epochs) | Epochs since the operator's first validator `activation_epoch` before it counts toward `moduleStake`/`moduleTotalWeight` and participates in rebalancing. |
-| `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT`  | uint (ETH)    | Max ETH in transit across the protocol up to which Phase 3 may add withdrawals (see [ETH-in-transit budget](#eth-in-transit-budget)).                     |
-
-All six keys are editable by the CM Committee ([CMC](lip-33.md#cmc)) directly through a dedicated contract, the `ActiveRebalancingConfigManager` (see [Active rebalancing config manager](#active-rebalancing-config-manager)).
-
-**Trigger.** Phase 3 requires `ACTIVE_REBALANCING_ENABLED` to be set and a positive [ETH-in-transit budget](#eth-in-transit-budget), and runs when **one or more** of the following conditions holds:
-
-1. **Operator-level** — at least one operator's `currentStake` exceeds `targetStake × (1 + ACTIVE_REBALANCING_OPERATOR_EXCESS_BP / 10,000)`;
-2. **Module-level** — the sum of stake above target stake across all operators within the module exceeds a defined percentage of the total module stake.
-   `Σ max(0, currentStake − targetStake) > moduleStake × ACTIVE_REBALANCING_MODULE_EXCESS_BP / 10,000`
-   (summed over operators outside the grace period).
-
-While neither condition holds, Phase 3 stays dormant, so small temporary differences do not create exit churn.
-
-##### ETH-in-transit budget
-
-When rebalancing requests a withdrawal, that ETH leaves `moduleStake` at once, but it reaches an under-target operator only after it is deposited again — after the CL exit churn and withdrawal delay, the `WithdrawalVault`, an AccountingOracle report and the Lido buffer. This takes one to several days, i.e. many WO reports. If the targets were computed from `moduleStake` alone, each of those reports would see a smaller module and smaller targets, and rebalancing would keep withdrawing from operators it has already reduced.
-
-Phase 3 therefore keeps the ETH in transit in the targets, and also caps it with a CMC-set limit:
-
-```
-ethInTransit = depositableEther                      // Lido.getDepositableEther(): deposits reserve + unreserved buffer
-             + max(0, inFlightAll                    // all balance requested for withdrawal and not yet withdrawn
-                    + withdrawalVaultBalance
-                    + elRewardsVaultBalance
-                    − (unfinalizedStETH − withdrawalsReserve))  // WQ demand the buffer does not cover yet
-
-(_, allocatedNew, _)   = StakingRouter.getDepositAllocations(ethInTransit, false)  // initial 32 ETH deposits to new keys
-(_, allocatedTopUp, _) = StakingRouter.getDepositAllocations(ethInTransit, true)   // top-ups
-moduleInTransit = max(allocatedNew[CMv2 module index], allocatedTopUp[CMv2 module index])
-
-rebalancingBudget = min(ACTIVE_REBALANCING_RATE_LIMIT,
-                        max(0, ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT − ethInTransit))
-```
-
-- **`inFlightAll`** counts every withdrawal requested earlier and not yet withdrawn, from all four sources and by the per-validator rules of [In-flight withdrawals](#in-flight-withdrawals), but **without the horizon `T`**: a request counts however late it is expected to arrive. It also includes the requests added by Phases 1 and 2 of this report.
-- **When computed.** `ethInTransit`, `moduleInTransit` and `rebalancingBudget` are computed once, at the start of Phase 3, after Phases 1 and 2 have added their requests, at the same moment the targets are fixed (see the stopping condition below). Phases 1 and 2 do not use them.
-- **Module split.** The Oracle splits `ethInTransit` across modules with the `StakingRouter` view `getDepositAllocations`, called at the reference block, once with `false` and once with `true`, and takes the larger CMv2 entry as `moduleInTransit`.
-- **Deposits reserve first.** Lido fills the [deposits reserve](./lip-35.md#deposit-reserve) before it covers the WQ, so the depositable buffer always goes to the modules. Of the ETH still to arrive, only the part above the WQ demand the buffer does not cover yet returns to the modules; ETH that finalizes the WQ does not. The Oracle does not model the reserve being refilled on later AccountingOracle reports, so `moduleInTransit` can be lower than what CMv2 actually receives. Since `ethInTransit` is at least the depositable buffer, `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT` must be set above the deposits reserve target, or Phase 3 never runs.
-- **Stuck buffer.** `ethInTransit` also counts new stake waiting in the buffer. If the buffer cannot be deposited, for example because the modules have no free keys, the budget shrinks and Phase 3 can stop. This is intended: more withdrawals would only add to the stuck buffer.
-- **Pending deposits** are already counted in `currentStake`, so each withdrawn ETH is counted exactly once on its way back: in `moduleInTransit` until it is deposited, then in `currentStake`.
-- **Grace period.** `moduleInTransit` is counted in full, even though part of it may be deposited to operators inside the grace period. This can only raise the targets of participating operators, so it never adds withdrawals.
-
-Phase 3 runs only if `rebalancingBudget` is positive. A step whose weight (see [Bounds](#phase-3--active-rebalancing)) exceeds the remaining `rebalancingBudget` is not added, and Phase 3 stops. Phase 3 therefore adds at most `rebalancingBudget`, and rebalancing never pushes ETH in transit above `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT`. `moduleInTransit` prevents repeated withdrawals while the ETH is deposited as predicted.
-
-**Stopping condition.** The trigger conditions are evaluated once, at the start of Phase 3. If either holds, the iterator fixes `targetStake` of every participating operator at that moment and adds rebalancing requests until one of the following happens:
-
-1. the next step's weight exceeds the remaining `rebalancingBudget` (see [ETH-in-transit budget](#eth-in-transit-budget)), in which case that step is not added, or the shared per-report exit limit is reached;
-2. every operator that was above its fixed `targetStake` at the start of Phase 3 has an excess over it below one `EXIT_ITERATION_CHUNK`, accounting for withdrawals already allocated in the current report.
-
-An operator gets more rebalancing requests only while it is at least one `EXIT_ITERATION_CHUNK` above its fixed `targetStake`. The targets are fixed so they do not drop as the report's own withdrawals reduce `moduleStake`; between reports, `moduleInTransit` does the same job. Rebalancing runs down to the target, not just below the trigger thresholds, so small later deviations do not trigger it again in every report.
-
-A **new-operator grace period** applies: an operator is **excluded from the rebalancing calculation entirely** before its first validator activation and while fewer than `ACTIVE_REBALANCING_GRACE_PERIOD_EPOCHS` epochs have elapsed since that activation — its balance does not count toward `moduleStake`, its weight does not count toward `moduleTotalWeight`, and it is neither ranked nor targeted by rebalancing exits.
-
-**Activation epoch.** Every Oracle MUST derive the grace period from the same source, or reports diverge and no quorum forms. It is taken from the CL state at the report's `refSlot`:
-
-```python
-def in_grace_period(operator_keys, state, ref_epoch):
-    activation_epochs = [
-        v.activation_epoch
-        for v in state.validators
-        if v.pubkey in operator_keys and v.activation_epoch <= ref_epoch
-    ]
-    if not activation_epochs:
-        return True
-    first_activation_epoch = min(activation_epochs)
-    return ref_epoch - first_activation_epoch < ACTIVE_REBALANCING_GRACE_PERIOD_EPOCHS
-```
-
-**Bounds.** The total rebalancing stake added to the report is capped at `rebalancingBudget`, at most `ACTIVE_REBALANCING_RATE_LIMIT` (see [ETH-in-transit budget](#eth-in-transit-budget)). It weighs a PWR at its `amount` and an FWR at the validator's balance capped at its maximum effective balance. Rebalancing requests also count toward the remaining shared [per-report exit limit](#shared-iterator-mechanics). Rebalancing reduces excess stake; it does not guarantee that the withdrawn ETH is redeposited or that it reaches a specific under-target operator. That depends on future withdrawal demand, available buffer ETH, and the normal deposit-allocation rules.
-
-**Weight changes.** CMv2 operator weights can change at any time, for example, due to ValMart weight boosts or strikes ([LIP-42](./lip-42.md)). Phase 3 uses the current weights, so a weight change can trigger rebalancing withdrawals from operators that became over-target. This is intended and bounded by the [ETH-in-transit budget](#eth-in-transit-budget).
-
-**Ordering.** When it runs, the iterator ranks over-target CMv2 operators by, in order:
-
-1. **Target-stake deviation** — node operators rank by the deviation `currentStake − targetStake`; the operator furthest **above** target ranks first.
-2. **Already-requested validators** — validators with PWR demand already allocated **within this report** rank first, concentrating exited balance into as few validators as possible.
-3. **Smallest PWR-eligible validator** — prefer the validator with the smallest balance that is greater than or equal to 33 ETH and take a PWR from it, so the validator stays active. Ties are broken by the lowest validator index.
-4. **Oldest validator (FWR)** — only if the operator has no PWR-eligible validator: the validator with the lowest validator index among those with no in-flight PWR, exited with an FWR.
 
 ### On-chain withdrawal intents
 
@@ -667,41 +569,15 @@ Add a `withdrawalsOracle()` getter for the WO. Keep the `validatorsExitBusOracle
 
 #### OracleDaemonConfig
 
-This release **adds the following keys** to the contract: the iterator parameter shared by all modules (see [Shared iterator mechanics](#shared-iterator-mechanics)), and CMv2's six Phase 3 active-rebalancing keys (see [Phase 3 — Active rebalancing](#phase-3--active-rebalancing) for their meaning):
+This release **adds the following key** to the contract: the iterator parameter shared by all modules (see [Shared iterator mechanics](#shared-iterator-mechanics)):
 
-| Key                                      | Type          | Default | Meaning                                                                                                                                                   |
-|------------------------------------------|---------------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `EXIT_ITERATION_CHUNK`                   | uint (ETH)    | 32      | Fixed unit of demand the iterator allocates per step.                                                                                                     |
-| `ACTIVE_REBALANCING_ENABLED`             | bool          | —       | Global on/off for Phase 3.                                                                                                                                |
-| `ACTIVE_REBALANCING_RATE_LIMIT`          | uint (ETH)    | —       | Max stake that may exit for rebalancing in one WO report.                                                                                                 |
-| `ACTIVE_REBALANCING_OPERATOR_EXCESS_BP`  | uint (bp)     | —       | Operator-level trigger: `currentStake` over `targetStake` as a share of `targetStake`.                                                                    |
-| `ACTIVE_REBALANCING_MODULE_EXCESS_BP`    | uint (bp)     | —       | Module-level trigger: the sum of over-target stake across all operators as a share of total module stake.                                                 |
-| `ACTIVE_REBALANCING_GRACE_PERIOD_EPOCHS` | uint (epochs) | —       | Epochs since the operator's first validator `activation_epoch` before it counts toward `moduleStake`/`moduleTotalWeight` and participates in rebalancing. |
-| `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT`  | uint (ETH)    | —       | Max ETH in transit across the protocol up to which Phase 3 may add withdrawals.                                                                           |
+| Key                    | Type       | Default | Meaning                                               |
+|------------------------|------------|---------|-------------------------------------------------------|
+| `EXIT_ITERATION_CHUNK` | uint (ETH) | 32      | Fixed unit of demand the iterator allocates per step. |
 
 #### EasyTrack factories
 
 The EasyTrack factories that submit exit request hashes to VEBO on behalf of Curated and sDVT Node Operators are **removed** in this release, and their `SUBMIT_REPORT_HASH_ROLE` is revoked. They depend on the hash-delivery flow, which the WO no longer has (see [Rationale](#removing-exit-requests-hash-delivery-via-easytrack)).
-
-#### Active rebalancing config manager
-
-A new contract, `ActiveRebalancingConfigManager`, is **added** that lets the CM Committee ([CMC](lip-33.md#cmc)) update the six `ACTIVE_REBALANCING_*` keys on `OracleDaemonConfig` (see [`OracleDaemonConfig`](#oracledaemonconfig)) directly. Updates take effect immediately: there is no motion or objection period, so the CMC can react at any time, e.g. switch Phase 3 off during an incident.
-
-- **Caller** — only the CMC multisig can call the manager; any other caller MUST be rejected.
-- **Allowed keys** — the manager MUST reject any key other than the six `ACTIVE_REBALANCING_*` keys. `OracleDaemonConfig` gates all keys behind a single `CONFIG_MANAGER_ROLE`, so the manager's key allowlist is the only thing that stops the CMC from changing other Oracle parameters.
-- **Role** — the manager is granted `CONFIG_MANAGER_ROLE` on `OracleDaemonConfig`. The CMC multisig itself MUST NOT hold the role.
-- **Initial values** — the keys are set by the DAO vote that enacts this LIP. The manager only updates existing keys.
-- **Value validation** — the manager MUST validate every value set by the CMC against the rules below and revert otherwise. The `MIN_VALUE` and `MAX_VALUE` bounds for each key will be agreed upon before deployment and published.
-- **Immutable configuration** — the CMC address and the `MIN_VALUE` and `MAX_VALUE` of every key are immutable and set only at deployment. To change any of them, a new manager is deployed, and a DAO vote moves `CONFIG_MANAGER_ROLE` to it.
-
-| Key                                      | Type          | Allowed values                    | Notes                                                                                                    |
-|------------------------------------------|---------------|-----------------------------------|----------------------------------------------------------------------------------------------------------|
-| `ACTIVE_REBALANCING_ENABLED`             | bool          | `true` / `false`                  | No bound; the CMC can switch Phase 3 on and off.                                                         |
-| `ACTIVE_REBALANCING_RATE_LIMIT`          | uint (ETH)    | `MIN_VALUE` ≤ value ≤ `MAX_VALUE` | Upper bound caps how much stake rebalancing can exit per report.                                         |
-| `ACTIVE_REBALANCING_OPERATOR_EXCESS_BP`  | uint (bp)     | `MIN_VALUE` ≤ value ≤ `MAX_VALUE` | Lower bound keeps small deviations from triggering rebalancing.                                          |
-| `ACTIVE_REBALANCING_MODULE_EXCESS_BP`    | uint (bp)     | `MIN_VALUE` ≤ value ≤ `MAX_VALUE` | Lower bound keeps small deviations from triggering rebalancing.                                          |
-| `ACTIVE_REBALANCING_GRACE_PERIOD_EPOCHS` | uint (epochs) | `MIN_VALUE` ≤ value ≤ `MAX_VALUE` | Lower bound protects newly onboarded operators; upper bound limits how long an operator can stay exempt. |
-| `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT`  | uint (ETH)    | `MIN_VALUE` ≤ value ≤ `MAX_VALUE` | Upper bound limits how far rebalancing can push the ETH in transit.                                      |
 
 ### Triggerable Withdrawals Bus Bot
 
@@ -728,14 +604,6 @@ The bot is a convenience, not a trust assumption: `processWithdrawalIntents` sta
 - **Undeposited keys and module relabelling.** The per-report sanity limit and the `partialWithdrawalsAllowed` check both trust the `moduleId` written in the record, and the only link between that `moduleId` and the validator is the module's key registry. Modules store added keys without validating them, so an operator can add the pubkey of another module's validator as its own unused key. Without a deposit check, a dishonest Oracle quorum colluding with one such operator could then (a) list `0x02` validators under a `0x01` module, where each FWR weighs 32 ETH instead of 2048 ETH, and get a report accepted with up to 64 times the stake the per-report limit allows; or (b) list a validator of a non-PWR module (e.g. CSM `0x02`) under CMv2 and queue a PWR for it. In the current VEBO, the operator can remove the keys right after the report, and the events point at the colluding operator instead of the affected ones. No ETH leaves Lido's withdrawal credentials, but the stake loses rewards while it goes through the exit and deposit queues, and a queued EIP-7002 request cannot be cancelled. The WO therefore accepts only deposited keys (see [Key resolution](#withdrawalsoracle)): a deposited key cannot be removed or replaced, so the operator can no longer choose which pubkey a record resolves to. The remaining assumption lies on the deposit path: a module must not deposit a key that duplicates an existing Lido validator of another module.
 - **Per-consumer TWG limits.** Each consumer has its own quota, so a compromised or malfunctioning module `Ejector` can exhaust only its own limits and cannot block WO-path withdrawals or another module's ejections. The PWR limit, in ETH, caps how much stake partial withdrawals can move per frame. The FWR limit is counted in validators, so the stake it bounds depends on the consumer's WC type: up to ~32 ETH per FWR for `0x01` validators and up to 2048 ETH per FWR for `0x02` validators. The limits for `0x02` consumers are set lower in validator terms to account for this (see [Initial limits](#initial-limits)). Module consumers get a zero PWR limit, so the TWG itself rejects PWRs from module paths. For enabled withdrawal types, the max-limit floors prevent the WO queue head from being permanently blocked by insufficient maximum quota capacity: the head intent fits once the corresponding quota has fully restored.
 - **EIP-7002 fee risk.** Modeling of normal usage shows that high fees are unlikely at realistic batch sizes. Short-term spikes are absorbed by the Triggerable Withdrawals Bus Bot's maximum-fee threshold. If all consumers use their maximum TWG limits at the same time, the fee can briefly become prohibitive. This is unlikely and only delays requests until the fee decays. See [EIP-7002 Partial Withdrawal Economics](https://hackmd.io/G82dyK7lQZWmO9vYNJ7fjA?view#EIP-7002-Fee-Dynamics).
-- **Migration safety.** The explicit `ACTIVE_REBALANCING_ENABLED` switch ensures active rebalancing cannot interfere with migration sequencing.
-- **Active rebalancing: known limitations.** The Oracle models only how the ETH in transit is split across modules, not which CMv2 operators receive it, and it assumes the `StakingRouter` allocation does not change before the ETH is deposited. The following effects are accepted, bounded by the [ETH-in-transit budget](#eth-in-transit-budget), and mitigated manually by the CMC through the rebalancing parameters:
-  - **Allocation drift.** If the WQ, the module shares or the module limits change before the ETH is deposited, less of it reaches CMv2 than `moduleInTransit` predicted. Once that ETH leaves transit, the targets drop and rebalancing can withdraw again from operators it has already reduced.
-  - **Stake leaving CMv2.** The `StakingRouter` deposits into the least-filled modules first, up to their share limits, so ETH withdrawn from CMv2 can go to other modules. `moduleInTransit` predicts this, so the targets drop with the module, and Phase 3 keeps reducing over-target operators until the module shrinks to the level of its under-filled operators.
-  - **Recipient capacity.** The Oracle does not check that the under-target operators can take more stake (free keys, top-up headroom, the top-up allocation flag of [LIP-33](./lip-33.md#top-up-allocation-switch), a target limit). A Node Operator can reduce its capacity at any time. Stake withdrawn for an operator without capacity is deposited back to other operators, often the ones it was taken from, and the cycle repeats once per round trip of the ETH while the deviation persists.
-  - **Migration consolidations.** Consolidations from CMv1 to CMv2 place stake on the operator chosen for the migration, not by weight, and move the external stake of a group onto one sub-operator. Phase 3 SHOULD stay disabled until the migration ends.
-- **Weight and stake manipulation.** A Node Operator can change the inputs of Phase 3 on its own: raise its weight right before a WO `refSlot` and lower it afterwards (fee discount and bonding ratio changes apply to the weight immediately; see [LIP-42](./lip-42.md#stake-allocation-weight-manipulation-via-cancelled-requests)), lock LDO to boost the weight of its whole `OperatorGroup`, or change its group's external stake by exiting CMv1 validators. Each change can make other operators over-target and cost them stake and rewards during the exit and deposit queues, plus EIP-7002 fees paid by the protocol. Operators whose weight does not yet reflect slashing or strikes are a similar case. The [ETH-in-transit budget](#eth-in-transit-budget) limits both how much each report withdraws and how much can be in transit before earlier withdrawals are redeposited, so repeated changes cannot add withdrawals faster than the ETH returns. The CMC can stop new rebalancing requests at any moment through the [Active rebalancing config manager](#active-rebalancing-config-manager): switch `ACTIVE_REBALANCING_ENABLED` off, lower `ACTIVE_REBALANCING_RATE_LIMIT` or `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT`, or raise the thresholds. This stops a malicious manipulation as soon as it is detected. Rebalancing intents already queued in the `TriggerableWithdrawalsBus` still execute, unless the DAO clears the whole queue (see [Clearing the queue](#clearing-the-queue)). The operator is then addressed through the usual CMC and DAO procedures, such as the [General Delayed Penalty](./lip-33.md#general-penalty-with-confirmation).
-- **Grace period.** Excluding new operators from the rebalancing calculation entirely (no contribution to `moduleStake`/`moduleTotalWeight`, not ranked, not targeted) prevents them from inducing immediate rebalancing pressure right after onboarding. Residual risk: a drained operator can be re-onboarded under a fresh Node Operator id and re-receive stake through normal deposit allocation while immune to rebalancing for the grace window. This requires CMC to add the new Node Operator to an `OperatorGroup` via Easy Track (see [LIP-33](./lip-33.md#operator-addition-to-operatorgroup)) and is further bounded by the [ETH-in-transit budget](#eth-in-transit-budget): at most `ACTIVE_REBALANCING_RATE_LIMIT` per report and at most `ACTIVE_REBALANCING_MAX_ETH_IN_TRANSIT` in transit.
 
 ## Failure Modes
 
