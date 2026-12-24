@@ -102,7 +102,7 @@ function SWEEP_THRESHOLD() external view returns (uint16);
 
 In `PQRegistration`, `keyIndex` is the index of the key in the node operator's key list, `pqData` is the PQ material and `signature` is the proof of possession.
 
-Only the node operator's owner address can call `setRegistrant`. The adapter stores the registrant per node operator and owner address, so a registrant stops working when the owner address changes, and works again if that address becomes the owner address again. Setting the zero address removes the registrant. `getRegistrant` returns the registrant that the current owner address has set, or the zero address. A change of the owner address does not undo registrations already sent, so the new owner address should register the node operator's validators again.
+Only the node operator's owner address can call `setRegistrant`. The adapter stores one registrant per node operator, so the registrant keeps working when the owner address changes, until the new owner address replaces or removes it. Setting the zero address removes the registrant. The call reverts if the registrant does not change. `getRegistrant` returns the registrant, or the zero address. A change of the owner address does not undo registrations already sent, so the new owner address should first replace or remove the registrant and then register the node operator's validators again.
 
 `registerPQMaterial` requires all of the following:
 
@@ -149,7 +149,7 @@ Only a holder of `REGISTER_PQ_CONSOLIDATION_ROLE` can call `registerPQConsolidat
 
 For each item, in array order, the adapter reads both BLS public keys and emits `PQConsolidationRequested`. Several items can name the same target. It then sends the batch to the gateway in one call to `addPQConsolidationRequests`.
 
-The adapter puts no limit on which keys consolidate into which. It does not check that the target is another validator, active and registered for itself: the consensus layer ignores a fork-consolidation that fails these checks. The role holder should send a fork-consolidation only after the consensus layer holds the target's own registration. The role holder should also check on the consensus layer that the target's withdrawal address is `WithdrawalVault`. It should not make a target the source of another fork-consolidation. It should only use a source that has activated by the migration fork, is not slashed and has not initiated an exit: the migration fork ignores a fork-consolidation from any other source. It should also keep each target and all its sources, including those of pending EIP-7251 consolidations, below the target's sweep threshold, with a margin for rewards. The migration fork applies the pending EIP-7251 consolidations first. It moves only as much of a source's balance as fits below that threshold, and the rest waits until the source becomes withdrawable ([consensus-specs, Izar, `process_consolidations`][izar-process-consolidations]).
+The adapter puts no limit on which keys consolidate into which. It does not check that the target is active and registered for itself: the consensus layer ignores a fork-consolidation that fails these checks. The role holder should send a fork-consolidation only after the consensus layer holds the target's own registration. The role holder should also check on the consensus layer that the target's withdrawal address is `WithdrawalVault`. It should not make a target the source of another fork-consolidation. It should only use a source that has activated by the migration fork, is not slashed and has not initiated an exit: the migration fork ignores a fork-consolidation from any other source. It should also keep each target and all its sources, including those of pending EIP-7251 consolidations, below the target's sweep threshold, with a margin for rewards. The migration fork applies the pending EIP-7251 consolidations first. It moves only as much of a source's balance as fits below that threshold, and the rest waits until the source becomes withdrawable ([consensus-specs, Izar, `process_consolidations`][izar-process-consolidations]).
 
 The adapter uses `PausableUntil`, like a PQ registration adapter.
 
@@ -204,6 +204,7 @@ Only `PQ_REQUEST_GATEWAY` can call the two entry points.
 
 - **Address.** `PQ_REGISTRATION_REQUEST` is `VALIDATOR_PQ_REGISTRATION_REQUEST_PREDEPLOY_ADDRESS` of [EIP-8483][eip-8483].
 - **Lengths.** `WithdrawalVault` checks that every BLS public key, every PQ material and every proof of possession has the length that [EIP-8483][eip-8483] gives it. It also checks that the arrays of one call have the same length and are not empty.
+- **Values.** `WithdrawalVault` reverts if a sweep threshold is zero or if the source and the target of a fork-consolidation are the same key. The registration contract checks neither.
 - **Requests.** `WithdrawalVault` reverts if the registration contract has no code at its address, because a call to such an address would succeed. For each request, it calls the registration contract without value, with the calldata that [EIP-8483][eip-8483] defines for its kind. If a call fails, it reverts with the calldata of the failed request.
 
 So a call of either kind reverts until the registration contract is deployed. It also reverts while the registration contract's queue is disabled, a state that EIP-8483 reserves for the migration fork ([EIP-8483, "System call"][eip-8483-system-call]).
@@ -217,7 +218,7 @@ A request produces two events, one from the adapter and one from `WithdrawalVaul
 ```solidity
 event PQRegistrationRequested(uint256 indexed nodeOperatorId, uint256 keyIndex);
 
-event RegistrantSet(uint256 indexed nodeOperatorId, address indexed owner, address registrant);
+event RegistrantSet(uint256 indexed nodeOperatorId, address registrant);
 ```
 
 **PQ consolidation adapter**
@@ -341,7 +342,7 @@ If the registrant is stolen, the node operator sets a new registrant and registe
 
 ### A holder of a gateway role
 
-A contract that holds `ADD_PQ_REGISTRATION_REQUEST_ROLE` can send a registration for any validator whose withdrawal address is `WithdrawalVault`, with any sweep threshold. A registration needs only a valid proof of possession for a leanXMSS key that the sender chooses. So the role controls the registration of every such validator with `0x01` or `0x02` withdrawal credentials. A contract that holds `ADD_PQ_CONSOLIDATION_REQUEST_ROLE` can send a fork-consolidation of any such validator into any other validator, including one whose withdrawal address is not `WithdrawalVault`. The gateway does not check the target, so only the PQ consolidation adapter limits the targets to deposited keys of its staking module. Neither role has a rate limit or is limited to one staking module. The DAO grants both roles, and only to the adapters.
+A contract that holds `ADD_PQ_REGISTRATION_REQUEST_ROLE` can send a registration for any validator whose withdrawal address is `WithdrawalVault`, with any non-zero sweep threshold. A registration needs only a valid proof of possession for a leanXMSS key that the sender chooses. So the role controls the registration of every such validator with `0x01` or `0x02` withdrawal credentials. A contract that holds `ADD_PQ_CONSOLIDATION_REQUEST_ROLE` can send a fork-consolidation of any such validator into any other validator, including one whose withdrawal address is not `WithdrawalVault`. The gateway does not check the target, so only the PQ consolidation adapter limits the targets to deposited keys of its staking module. Neither role has a rate limit or is limited to one staking module. The DAO grants both roles, and only to the adapters.
 
 A wrong request is public and changes neither signing authority nor stake before the migration fork. The DAO can revoke the role, and the pauser committee can pause the gateway. Neither removes a request that the consensus layer already holds: only a new request for the same validator replaces it.
 
