@@ -56,7 +56,7 @@ With the transition to EIP-7002 usage for stake withdrawals, two mechanisms intr
     - Phase 1 — cover regular **withdrawal-queue demand**;
     - Phase 2 — issue **forced validator exits**.
 2. **The off-chain Oracle submits the report to the WO contract.** On submission, the WO:
-    - checks the report's total requested withdrawal balance in ETH against the [sanity checker limit](#oraclereportsanitychecker), weighing each PWR at its `amount` and each FWR at the max-EB weight for its module's WC type (see [OracleReportSanityChecker](#oraclereportsanitychecker));
+    - checks the report's total requested withdrawal balance against the [sanity checker limit](#oraclereportsanitychecker), weighing each PWR at its `amount` and each FWR at the max-EB weight for its module's WC type (see [OracleReportSanityChecker](#oraclereportsanitychecker));
     - retrieves the validators' public keys from the modules via the `StakingRouter` using their key indices and, for every PWR, checks that the target module has `partialWithdrawalsAllowed` set;
     - appends the intents, in report order, to the single FIFO queue in the `TriggerableWithdrawalsBus` contract;
     - emits a `WithdrawalRequested` event per intent.
@@ -114,7 +114,7 @@ Both phases reuse the same machinery. It is driven by one governance-tunable par
 
 **Iteration granularity.** The iterator processes exit demand in fixed `EXIT_ITERATION_CHUNK` (32 ETH) steps. Each step gives one chunk of demand to the highest-ranked operator and one of its validators, then ranks again. This keeps the order balanced across operators. The default chunk matches the 32 ETH unit in which the `StakingRouter` allocates deposits across modules, so the iterator does not withdraw stake more finely than a module receives it, and deviations smaller than one chunk are left alone instead of costing a request fee each time. A chunk becomes a PWR of up to `EXIT_ITERATION_CHUNK` from a `0x02` validator, or an FWR.
 
-**PWR vs. FWR selection.** The Oracle always prefers a PWR. A validator is **PWR-eligible** when its module has `partialWithdrawalsAllowed` set in the `StakingRouter` and its balance is **at least 33 ETH**, i.e. at least 1 ETH above `MIN_ACTIVATION_BALANCE` (32 ETH). If the highest-ranked Node Operator has a PWR-eligible validator, the step takes a partial withdrawal of `floor(min(EXIT_ITERATION_CHUNK, balance − MIN_ACTIVATION_BALANCE))` from it, leaving the validator active. Eligibility and the step amount use the validator's remaining balance (see [In-flight withdrawals](#in-flight-withdrawals)), so every step takes at least 1 ETH and the combined PWR never exceeds the validator's excess balance. Only if the operator has **no** PWR-eligible validator does the Oracle issue an **FWR** for its oldest validator with no in-flight PWR — the one with the lowest validator index among them (see [No FWR over an unprocessed PWR](#shared-iterator-mechanics)). Validators with an in-flight PWR are skipped; if all of the operator's validators have one, no FWR is issued for it in this step. More than one step can select the same validator in one report. These allocations are combined into one PWR intent, so the final PWR can be larger than `EXIT_ITERATION_CHUNK`. The Oracle stops allocating to a validator once its PWR reaches `MAX_PWR_AMOUNT`, since a `0x02` validator can hold more than 2048 ETH until the sweep skims the excess. Each WO report MUST contain at most one PWR intent per validator, and its amount MUST pass the WO's PWR checks: a multiple of 1 ETH, from `MIN_PWR_AMOUNT` (1 ETH) to `MAX_PWR_AMOUNT` (2016 ETH) (see [WithdrawalsOracle](#withdrawalsoracle)).
+**PWR vs. FWR selection.** The Oracle always prefers a PWR. A validator is **PWR-eligible** when its module has `partialWithdrawalsAllowed` set in the `StakingRouter` and its balance is **at least 33 ETH**, i.e. at least 1 ETH above `MIN_ACTIVATION_BALANCE` (32 ETH). If the highest-ranked Node Operator has a PWR-eligible validator, the step takes a partial withdrawal of `min(EXIT_ITERATION_CHUNK, balance − MIN_ACTIVATION_BALANCE)` from it, leaving the validator active. Eligibility and the step amount use the validator's remaining balance (see [In-flight withdrawals](#in-flight-withdrawals)), so every step takes at least 1 ETH and the combined PWR never exceeds the validator's excess balance. Only if the operator has **no** PWR-eligible validator does the Oracle issue an **FWR** for its oldest validator with no in-flight PWR — the one with the lowest validator index among them (see [No FWR over an unprocessed PWR](#shared-iterator-mechanics)). Validators with an in-flight PWR are skipped; if all of the operator's validators have one, no FWR is issued for it in this step. More than one step can select the same validator in one report. These allocations are combined into one PWR intent, so the final PWR can be larger than `EXIT_ITERATION_CHUNK`. The Oracle stops allocating to a validator once its PWR reaches `MAX_PWR_AMOUNT`, since a `0x02` validator can hold more than 2048 ETH until the sweep skims the excess. Each WO report MUST contain at most one PWR intent per validator, and its amount MUST pass the WO's PWR checks: from `MIN_PWR_AMOUNT` (1 ETH) to `MAX_PWR_AMOUNT` (2016 ETH) (see [WithdrawalsOracle](#withdrawalsoracle)).
 
 **Forced exits are FWR-only.** Force-exit limits are counted in validators (`currentValidators − targetValidators`). Every request the iterator issues for an operator over its force-exit limit MUST therefore be an FWR, and the PWR preference above does not apply to it. The iterator walks the operator's validators in ascending validator index and takes the first one with no in-flight PWR (see [No FWR over an unprocessed PWR](#shared-iterator-mechanics)); validators with an in-flight PWR are skipped. A skipped validator gets **no request** in this report, in any phase: no FWR, and no new PWR either. Its exit waits until its in-flight PWRs clear, and an FWR can be issued for it in a later report. The operator's other validators with no in-flight PWR can still receive FWRs in this report. Only the part of the forced exit that they cannot cover waits for a later report.
 
@@ -283,7 +283,6 @@ On `submitReportData`, the WO **MUST validate that every record with `amount > 0
 
 - targets a module with `partialWithdrawalsAllowed` set in the `StakingRouter` (see [StakingRouter](#stakingrouter));
 - has `amount ≥ MIN_PWR_AMOUNT`, a constant equal to **1 ETH**. Every request costs an EIP-7002 fee, a record and a queue slot, so the WO rejects dust PWRs that would bring in almost no ETH;
-- has `amount` that is a multiple of **1 ETH** (`amount % 1e9 == 0`, as `amount` is in gwei), so PWR accounting in the per-report sanity limit stays exact;
 - has `amount ≤ MAX_PWR_AMOUNT`, a constant equal to `MAX_EFFECTIVE_BALANCE − MIN_ACTIVATION_BALANCE` = 2048 − 32 = **2016 ETH**. No PWR needs more: the CL never takes a validator below `MIN_ACTIVATION_BALANCE`, and balance above `MAX_EFFECTIVE_BALANCE` is swept automatically. Together with the TWG's PWR [max limit floor](#triggerablewithdrawalsgateway-twg), this cap guarantees that every queued PWR fits into a fully restored PWR quota while PWRs are enabled for the consumer.
 
 Otherwise, the whole call reverts.
@@ -333,9 +332,9 @@ The per-report balance check against the `OracleReportSanityChecker` is kept und
 
 #### OracleReportSanityChecker
 
-The per-report check from [LIP-35](./lip-35.md#sanity-checker) is kept: on `submitReportData`, the WO computes the report's total exit balance and calls `checkWithdrawalsOracleReport(totalExitBalanceEth)`, which reverts if it exceeds `maxBalanceWithdrawalRequestedPerReportInEth`.
+The per-report check from [LIP-35](./lip-35.md#sanity-checker) is kept: on `submitReportData`, the WO computes the report's total exit balance and calls `checkWithdrawalsOracleReport(totalExitBalanceGwei)`, which reverts if it exceeds `maxBalanceWithdrawalRequestedPerReportInEth × 1e9`. The total is now summed and checked in gwei instead of ETH; the limit itself stays in ETH.
 
-The check and its limit are renamed to match the WO, with the check logic unchanged:
+The check and its limit are renamed to match the WO:
 
 - `checkExitBusOracleReport` → `checkWithdrawalsOracleReport`;
 - `maxBalanceExitRequestedPerReportInEth` → `maxBalanceWithdrawalRequestedPerReportInEth` in `LimitsList`, together with its setter and event;
@@ -349,9 +348,9 @@ maxBalanceWithdrawalRequestedPerReportInEth = 256 ETH × 225 epochs per day / 9 
 
 The upgrade sets the limit to **6,400 ETH**.
 
-What changes is how the WO weighs a report, because it can now carry PWRs:
+The way the WO weighs a report also changes, because it can now carry PWRs:
 
-- **PWR** — weighed at its `amount`. Every PWR `amount` is a whole number of ETH (see [WithdrawalsOracle](#withdrawalsoracle)), so the report's PWR sum converts to the ETH limit without rounding.
+- **PWR** — weighed at its `amount`, without rounding.
 - **FWR** — weighed at the max-EB weight of its module's WC type: `getMaxEffectiveBalanceWeightWCType01()` for `0x01` modules and `getMaxEffectiveBalanceWeightWCType02()` for `0x02` modules. These weights are configurable on-chain via `MAX_EFFECTIVE_BALANCE_WEIGHTS_MANAGER_ROLE` and are currently 32 ETH and 2048 ETH. The WO reads them at submission; it does not hard-code them.
 
 The off-chain Oracle MUST read the same weights from the `OracleReportSanityChecker` at `refSlot` to apply the [per-report exit limit](#shared-iterator-mechanics), or its reports can revert on-chain.
