@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 436" width="1000" height="436" role="img" aria-labelledby="t d" font-family="Arial, Helvetica, sans-serif">
+<title id="t">How a key getter chooses what to return</title>
+<desc id="d">The getter reads slot B + 3 of the key. If it is not zero, the slots hold a BLS public key: getSigningKeys and getVRFRoots return values derived from it, and getBLSKeys returns it. If it is zero, the slots hold the proven leanXMSS public key and VRF root, which are returned as stored, and getBLSKeys returns 48 zero bytes.</desc>
+<rect width="1000" height="436" fill="#FFFFFF"/>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8A94A3"/></marker></defs>
+<rect x="390" y="16" width="220" height="44" rx="4" fill="#FFFFFF" stroke="#A9B1BD"/>
+<text x="500" y="43" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">Is slot B + 3 of the key zero?</text>
+<path d="M390 38L256.0 38" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
+<path d="M256.0 38L256.0 84" fill="none" stroke="#8A94A3" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="246.0" y="66" font-size="14" fill="#1B2430" text-anchor="end" font-weight="700">No</text>
+<text x="256.0" y="106" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">Not migrated: the slots hold the BLS key</text>
+<text x="70.4" y="132" font-size="11.5" fill="#55606E" text-anchor="middle">B</text>
+<text x="163.2" y="132" font-size="11.5" fill="#55606E" text-anchor="middle">B + 1</text>
+<text x="256.0" y="132" font-size="11.5" fill="#55606E" text-anchor="middle">B + 2</text>
+<text x="348.79999999999995" y="132" font-size="11.5" fill="#55606E" text-anchor="middle">B + 3</text>
+<text x="441.59999999999997" y="132" font-size="11.5" fill="#55606E" text-anchor="middle">B + 4</text>
+<rect x="24" y="140" width="185.6" height="36" rx="0" fill="#DCE1E9" stroke="#7C8797"/>
+<text x="116.8" y="163" font-size="12.5" fill="#1B2430" text-anchor="middle">BLS public key</text>
+<rect x="209.6" y="140" width="278.4" height="36" rx="0" fill="#FFFFFF" stroke="#A9B1BD"/>
+<text x="348.8" y="163" font-size="12.5" fill="#1B2430" text-anchor="middle">Deposit signature</text>
+<path d="M116.8 136L116.8 140" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
+<path d="M116.8 176L116.8 180" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
+<path d="M209.6 136L209.6 140" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
+<path d="M209.6 176L209.6 180" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
+<path d="M302.4 136L302.4 140" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
+<path d="M302.4 176L302.4 180" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
+<path d="M395.2 136L395.2 140" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
+<path d="M395.2 176L395.2 180" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
+<path d="M256.0 184L256.0 212" fill="none" stroke="#8A94A3" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="24" y="254" font-size="13" fill="#1B2430" text-anchor="start" font-family="Menlo, Consolas, monospace">getSigningKeys</text>
+<path d="M142 250L170 250" fill="none" stroke="#8A94A3" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="176" y="220" width="312" height="58" rx="4" fill="#FCE4B4" stroke="#C08A1E"/>
+<text x="332.0" y="245" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">Derived key</text>
+<text x="332.0" y="264" font-size="12.5" fill="#1B2430" text-anchor="middle">keccak256(BLS key ‖ 0x00) ‖ 8 zero bytes</text>
+<text x="24" y="324" font-size="13" fill="#1B2430" text-anchor="start" font-family="Menlo, Consolas, monospace">getVRFRoots</text>
+<path d="M142 320L170 320" fill="none" stroke="#8A94A3" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="176" y="290" width="312" height="58" rx="4" fill="#FCE4B4" stroke="#C08A1E"/>
+<text x="332.0" y="315" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">Derived VRF root</text>
+<text x="332.0" y="334" font-size="12.5" fill="#1B2430" text-anchor="middle">keccak256(BLS key ‖ 0x01) ‖ 8 zero bytes</text>
+<text x="24" y="394" font-size="13" fill="#1B2430" text-anchor="start" font-family="Menlo, Consolas, monospace">getBLSKeys</text>
+<path d="M142 390L170 390" fill="none" stroke="#8A94A3" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="176" y="360" width="312" height="58" rx="4" fill="#DCE1E9" stroke="#7C8797"/>
+<text x="332.0" y="385" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">BLS key</text>
+<text x="332.0" y="404" font-size="12.5" fill="#1B2430" text-anchor="middle">as stored</text>
+<path d="M610 38L744.0 38" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
+<path d="M744.0 38L744.0 84" fill="none" stroke="#8A94A3" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="754.0" y="66" font-size="14" fill="#1B2430" text-anchor="start" font-weight="700">Yes</text>
+<text x="744.0" y="106" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">Migrated: the slots hold the proven leanXMSS key</text>
+<text x="558.4" y="132" font-size="11.5" fill="#55606E" text-anchor="middle">B</text>
+<text x="651.1999999999999" y="132" font-size="11.5" fill="#55606E" text-anchor="middle">B + 1</text>
+<text x="744.0" y="132" font-size="11.5" fill="#55606E" text-anchor="middle">B + 2</text>
+<text x="836.8" y="132" font-size="11.5" fill="#55606E" text-anchor="middle">B + 3</text>
+<text x="929.6" y="132" font-size="11.5" fill="#55606E" text-anchor="middle">B + 4</text>
+<rect x="512" y="140" width="278.4" height="36" rx="0" fill="#BFE0F7" stroke="#2B7BB0"/>
+<text x="651.2" y="163" font-size="12.5" fill="#1B2430" text-anchor="middle">leanXMSS public key and VRF root</text>
+<rect x="790.4" y="140" width="185.6" height="36" rx="0" fill="#FFFFFF" stroke="#A9B1BD"/>
+<text x="883.2" y="163" font-size="12.5" fill="#1B2430" text-anchor="middle">Zero</text>
+<path d="M604.8 136L604.8 140" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
+<path d="M604.8 176L604.8 180" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
+<path d="M697.6 136L697.6 140" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
+<path d="M697.6 176L697.6 180" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
+<path d="M790.4 136L790.4 140" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
+<path d="M790.4 176L790.4 180" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
+<path d="M883.2 136L883.2 140" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
+<path d="M883.2 176L883.2 180" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
+<path d="M744.0 184L744.0 212" fill="none" stroke="#8A94A3" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="512" y="254" font-size="13" fill="#1B2430" text-anchor="start" font-family="Menlo, Consolas, monospace">getSigningKeys</text>
+<path d="M630 250L658 250" fill="none" stroke="#8A94A3" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="664" y="220" width="312" height="58" rx="4" fill="#BFE0F7" stroke="#2B7BB0"/>
+<text x="820.0" y="245" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">Registered key</text>
+<text x="820.0" y="264" font-size="12.5" fill="#1B2430" text-anchor="middle">as stored</text>
+<text x="512" y="324" font-size="13" fill="#1B2430" text-anchor="start" font-family="Menlo, Consolas, monospace">getVRFRoots</text>
+<path d="M630 320L658 320" fill="none" stroke="#8A94A3" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="664" y="290" width="312" height="58" rx="4" fill="#BFE0F7" stroke="#2B7BB0"/>
+<text x="820.0" y="315" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">Registered VRF root</text>
+<text x="820.0" y="334" font-size="12.5" fill="#1B2430" text-anchor="middle">as stored</text>
+<text x="512" y="394" font-size="13" fill="#1B2430" text-anchor="start" font-family="Menlo, Consolas, monospace">getBLSKeys</text>
+<path d="M630 390L658 390" fill="none" stroke="#8A94A3" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="664" y="360" width="312" height="58" rx="4" fill="#FFFFFF" stroke="#A9B1BD"/>
+<text x="820.0" y="385" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">48 zero bytes</text>
+<text x="820.0" y="404" font-size="12.5" fill="#1B2430" text-anchor="middle">the BLS key is no longer stored</text>
+</svg>

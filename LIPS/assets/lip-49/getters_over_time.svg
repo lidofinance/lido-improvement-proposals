@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 548" width="1000" height="548" role="img" aria-labelledby="t d" font-family="Arial, Helvetica, sans-serif">
+<title id="t">What the key getters return over time</title>
+<desc id="d">For a registered validator, getSigningKeys returns the BLS key before the core upgrade, the derived key from the upgrade until the key is proven, and the registered key after that. For a validator without a registration it returns the derived key from the upgrade on.</desc>
+<rect width="1000" height="548" fill="#FFFFFF"/>
+<text x="392" y="28" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">Core upgrade</text>
+<text x="392" y="45" font-size="11.5" fill="#55606E" text-anchor="middle">hours before Izar</text>
+<text x="570" y="28" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">Izar</text>
+<text x="570" y="45" font-size="11.5" fill="#55606E" text-anchor="middle">migration fork</text>
+<text x="780" y="28" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">Key proven</text>
+<text x="780" y="45" font-size="11.5" fill="#55606E" text-anchor="middle">registered validators only</text>
+<text x="226" y="28" font-size="12" fill="#55606E" text-anchor="start">Time →</text>
+<text x="24" y="82" font-size="14" fill="#1B2430" text-anchor="start" font-weight="700">Validator with a registration</text>
+<path d="M392 54L392 288" fill="none" stroke="#8A94A3" stroke-width="1.5" stroke-dasharray="5 4"/>
+<path d="M570 54L570 288" fill="none" stroke="#8A94A3" stroke-width="1.5" stroke-dasharray="5 4"/>
+<path d="M780 54L780 288" fill="none" stroke="#8A94A3" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="24" y="115.5" font-size="13" fill="#1B2430" text-anchor="start" font-family="Menlo, Consolas, monospace">getSigningKeys</text>
+<rect x="228" y="96" width="162" height="30" rx="4" fill="#DCE1E9" stroke="#7C8797"/>
+<text x="309.0" y="115.5" font-size="12.5" fill="#1B2430" text-anchor="middle">BLS key, 48 bytes</text>
+<rect x="394" y="96" width="384" height="30" rx="4" fill="#FCE4B4" stroke="#C08A1E"/>
+<text x="586.0" y="115.5" font-size="12.5" fill="#1B2430" text-anchor="middle">Derived key, 40 bytes</text>
+<rect x="782" y="96" width="192" height="30" rx="4" fill="#BFE0F7" stroke="#2B7BB0"/>
+<text x="878.0" y="115.5" font-size="12.5" fill="#1B2430" text-anchor="middle">Registered key, 40 bytes</text>
+<text x="24" y="151.5" font-size="13" fill="#1B2430" text-anchor="start" font-family="Menlo, Consolas, monospace">getVRFRoots</text>
+<rect x="228" y="132" width="162" height="30" rx="4" fill="#FFFFFF" stroke="#A9B1BD" stroke-dasharray="4 3"/>
+<text x="309.0" y="151.5" font-size="12.5" fill="#55606E" text-anchor="middle">Not available</text>
+<rect x="394" y="132" width="384" height="30" rx="4" fill="#FCE4B4" stroke="#C08A1E"/>
+<text x="586.0" y="151.5" font-size="12.5" fill="#1B2430" text-anchor="middle">Derived VRF root</text>
+<rect x="782" y="132" width="192" height="30" rx="4" fill="#BFE0F7" stroke="#2B7BB0"/>
+<text x="878.0" y="151.5" font-size="12.5" fill="#1B2430" text-anchor="middle">Registered VRF root</text>
+<text x="24" y="187.5" font-size="13" fill="#1B2430" text-anchor="start" font-family="Menlo, Consolas, monospace">getBLSKeys</text>
+<rect x="228" y="168" width="162" height="30" rx="4" fill="#FFFFFF" stroke="#A9B1BD" stroke-dasharray="4 3"/>
+<text x="309.0" y="187.5" font-size="12.5" fill="#55606E" text-anchor="middle">Not available</text>
+<rect x="394" y="168" width="384" height="30" rx="4" fill="#DCE1E9" stroke="#7C8797"/>
+<text x="586.0" y="187.5" font-size="12.5" fill="#1B2430" text-anchor="middle">BLS key</text>
+<rect x="782" y="168" width="192" height="30" rx="4" fill="#FFFFFF" stroke="#A9B1BD"/>
+<text x="878.0" y="187.5" font-size="12.5" fill="#1B2430" text-anchor="middle">48 zero bytes</text>
+<text x="24" y="235.5" font-size="13" fill="#1B2430" text-anchor="start">Key in the beacon state</text>
+<rect x="228" y="216" width="340" height="30" rx="4" fill="#DCE1E9" stroke="#7C8797"/>
+<text x="398.0" y="235.5" font-size="12.5" fill="#1B2430" text-anchor="middle">BLS key</text>
+<rect x="572" y="216" width="402" height="30" rx="4" fill="#BFE0F7" stroke="#2B7BB0"/>
+<text x="773.0" y="235.5" font-size="12.5" fill="#1B2430" text-anchor="middle">Registered key</text>
+<text x="24" y="271.5" font-size="13" fill="#1B2430" text-anchor="start">getSigningKeys matches it?</text>
+<rect x="228" y="252" width="162" height="30" rx="4" fill="#FFFFFF" stroke="#A9B1BD"/>
+<text x="309.0" y="271.5" font-size="12.5" fill="#1B2430" text-anchor="middle">Yes</text>
+<rect x="394" y="252" width="384" height="30" rx="4" fill="#FBDAD5" stroke="#C2493A"/>
+<text x="586.0" y="271.5" font-size="12.5" fill="#1B2430" text-anchor="middle">No: the returned key names no validator</text>
+<rect x="782" y="252" width="192" height="30" rx="4" fill="#FFFFFF" stroke="#A9B1BD"/>
+<text x="878.0" y="271.5" font-size="12.5" fill="#1B2430" text-anchor="middle">Yes</text>
+<text x="24" y="326" font-size="14" fill="#1B2430" text-anchor="start" font-weight="700">Validator without a registration</text>
+<path d="M392 312L392 532" fill="none" stroke="#8A94A3" stroke-width="1.5" stroke-dasharray="5 4"/>
+<path d="M570 312L570 532" fill="none" stroke="#8A94A3" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="24" y="359.5" font-size="13" fill="#1B2430" text-anchor="start" font-family="Menlo, Consolas, monospace">getSigningKeys</text>
+<rect x="228" y="340" width="162" height="30" rx="4" fill="#DCE1E9" stroke="#7C8797"/>
+<text x="309.0" y="359.5" font-size="12.5" fill="#1B2430" text-anchor="middle">BLS key, 48 bytes</text>
+<rect x="394" y="340" width="580" height="30" rx="4" fill="#FCE4B4" stroke="#C08A1E"/>
+<text x="684.0" y="359.5" font-size="12.5" fill="#1B2430" text-anchor="middle">Derived key, 40 bytes</text>
+<text x="24" y="395.5" font-size="13" fill="#1B2430" text-anchor="start" font-family="Menlo, Consolas, monospace">getVRFRoots</text>
+<rect x="228" y="376" width="162" height="30" rx="4" fill="#FFFFFF" stroke="#A9B1BD" stroke-dasharray="4 3"/>
+<text x="309.0" y="395.5" font-size="12.5" fill="#55606E" text-anchor="middle">Not available</text>
+<rect x="394" y="376" width="580" height="30" rx="4" fill="#FCE4B4" stroke="#C08A1E"/>
+<text x="684.0" y="395.5" font-size="12.5" fill="#1B2430" text-anchor="middle">Derived VRF root</text>
+<text x="24" y="431.5" font-size="13" fill="#1B2430" text-anchor="start" font-family="Menlo, Consolas, monospace">getBLSKeys</text>
+<rect x="228" y="412" width="162" height="30" rx="4" fill="#FFFFFF" stroke="#A9B1BD" stroke-dasharray="4 3"/>
+<text x="309.0" y="431.5" font-size="12.5" fill="#55606E" text-anchor="middle">Not available</text>
+<rect x="394" y="412" width="580" height="30" rx="4" fill="#DCE1E9" stroke="#7C8797"/>
+<text x="684.0" y="431.5" font-size="12.5" fill="#1B2430" text-anchor="middle">BLS key</text>
+<text x="24" y="479.5" font-size="13" fill="#1B2430" text-anchor="start">Key in the beacon state</text>
+<rect x="228" y="460" width="340" height="30" rx="4" fill="#DCE1E9" stroke="#7C8797"/>
+<text x="398.0" y="479.5" font-size="12.5" fill="#1B2430" text-anchor="middle">BLS key</text>
+<rect x="572" y="460" width="402" height="30" rx="4" fill="#FCE4B4" stroke="#C08A1E"/>
+<text x="773.0" y="479.5" font-size="12.5" fill="#1B2430" text-anchor="middle">Derived key (the validator exits)</text>
+<text x="24" y="515.5" font-size="13" fill="#1B2430" text-anchor="start">getSigningKeys matches it?</text>
+<rect x="228" y="496" width="162" height="30" rx="4" fill="#FFFFFF" stroke="#A9B1BD"/>
+<text x="309.0" y="515.5" font-size="12.5" fill="#1B2430" text-anchor="middle">Yes</text>
+<rect x="394" y="496" width="174" height="30" rx="4" fill="#FBDAD5" stroke="#C2493A"/>
+<text x="481.0" y="515.5" font-size="12.5" fill="#1B2430" text-anchor="middle">No</text>
+<rect x="572" y="496" width="402" height="30" rx="4" fill="#FFFFFF" stroke="#A9B1BD"/>
+<text x="773.0" y="515.5" font-size="12.5" fill="#1B2430" text-anchor="middle">Yes, with no proof</text>
+</svg>
