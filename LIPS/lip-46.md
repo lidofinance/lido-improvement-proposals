@@ -244,17 +244,17 @@ Both events are in the ABI of `WithdrawalVault`. `request` is the exact calldata
 
 ### Freeze before the migration fork
 
-A pauser committee that the DAO sets is the only pauser of the gateway and the adapters. Before the migration fork, it pauses them with `pauseUntil` in two steps: first every PQ registration adapter, then the gateway. Between the two steps, the PQ consolidation adapter still works, and no node operator can replace a fork-consolidation. The DAO vote that ships this LIP approves how long before the migration fork each step comes. Both pauses last until after the migration fork.
+Before the migration fork, the pauser committee that the DAO sets pauses the contracts with `pauseUntil` in two steps: first every PQ registration adapter, then the gateway. Between the two steps, the PQ consolidation adapter still works, and no node operator can replace a fork-consolidation. The DAO vote that ships this LIP approves how long before the migration fork each step comes. Both pauses last until after the migration fork.
 
-Only `WithdrawalVault` can send requests for the staking modules' validators, so the gateway pause freezes their registrations. Once the consensus layer has processed the last queued Lido request and that block is finalized, their registrations cannot change before the migration fork. A registration counts at the migration fork only if it is finalized ([consensus-specs, Izar, `upgrade_validators_to_izar`][izar-upgrade-validators]). So the gateway pause must leave time for the queued requests: the consensus layer has to process them before it stops processing registration requests, and finalize them before the migration fork. Lido proves the registrations after the migration fork, as [LIP-49][lip-49] specifies.
+Only `WithdrawalVault` can send requests for the staking modules' validators, so the gateway pause freezes their registrations. Once the consensus layer has processed the last queued Lido request and that block is finalized, their registrations cannot change before the migration fork. A registration counts at the migration fork only if it is finalized ([consensus-specs, Izar, `upgrade_validators_to_izar`][izar-upgrade-validators]). A later request replaces even a finalized registration, so a validator whose last processed request is not finalized in time counts as unregistered. So the gateway pause must leave time for the queued requests: the consensus layer has to process them before it stops processing registration requests, and finalize them before the migration fork. Lido proves the registrations after the migration fork, as [LIP-49][lip-49] specifies.
 
 ### Roles
 
 | Role | Contract | Holder | Allows |
 |---|---|---|---|
 | `DEFAULT_ADMIN_ROLE` | Gateway and every adapter | Aragon Agent | Grant and revoke the other roles |
-| `PAUSE_ROLE` | Gateway and every adapter | Pauser committee | Pause the contract |
-| `RESUME_ROLE` | Gateway and every adapter | Aragon Agent | Resume the contract |
+| `PAUSE_ROLE` | Gateway and every adapter | Pauser committee, `CircuitBreaker`, Reseal Manager | Pause the contract |
+| `RESUME_ROLE` | Gateway and every adapter | Aragon Agent, Reseal Manager | Resume the contract |
 | `ADD_PQ_REGISTRATION_REQUEST_ROLE` | Gateway | Each PQ registration adapter | Call `addPQRegistrationRequests` |
 | `ADD_PQ_CONSOLIDATION_REQUEST_ROLE` | Gateway | The PQ consolidation adapter | Call `addPQConsolidationRequests` |
 | `REGISTER_PQ_CONSOLIDATION_ROLE` | PQ consolidation adapter | Set by the DAO | Call `registerPQConsolidations` |
@@ -298,6 +298,8 @@ The upgrades do not change any existing storage layout. `WithdrawalVault` gets t
 **A new adapter.** The DAO grants the old adapter's gateway role to the new adapter and revokes it from the old one. The registrants stay in the old adapter, so each owner address sets its registrant again. A new contract starts unpaused, so a replacement during the freeze must be paused in the same vote.
 
 **A new gateway.** `WithdrawalVault` and the adapters keep the gateway address as an immutable value. So replacing the gateway takes a new implementation of `WithdrawalVault`, new adapters and role grants for the new gateway. The registrants stay in the old adapters, so each owner address sets its registrant again. A new contract starts unpaused, so a replacement during the freeze must be paused in the same vote.
+
+**A new registration contract.** `WithdrawalVault` keeps the registration contract's address, the field lengths and the sweep threshold range in its bytecode. So if the registration contract or the leanXMSS verifier changes, the DAO has to upgrade `WithdrawalVault`. The gateway, the adapters and the registrants stay.
 
 **Switch-off.** The registration path stops when the DAO revokes the gateway roles from the adapters, or when the registration contract's queue is disabled. Neither needs an upgrade.
 
@@ -352,11 +354,11 @@ A node operator cannot send a fork-consolidation. A PQ registration adapter reac
 
 A holder of `REGISTER_PQ_CONSOLIDATION_ROLE` can consolidate any deposited key of the adapter's staking module into any other deposited key of that staking module. Such a fork-consolidation replaces the validator's own registration. A wrong one makes the validator exit at the migration fork or moves its stake to another node operator's validator. A node operator can replace a fork-consolidation of its own validator by registering PQ material for it, if its staking module has a PQ registration adapter and neither that adapter nor the gateway is paused. The pauser committee can pause the PQ consolidation adapter alone.
 
-A fork-consolidation is applied only if its target is registered for itself at the migration fork and has not initiated an exit. The target fails this check when it initiates an exit, becomes the source of an EIP-7251 consolidation or gets a fork-consolidation of its own. Every validator consolidated into that target then exits at the migration fork as unregistered, unless the validator registers for itself again, or the target, in the last case, registers for itself again before it. A fork-consolidation is also ignored if its source has not activated by the migration fork, is slashed or has initiated an exit, and the source then counts as unregistered ([consensus-specs, Izar, `process_consolidations`][izar-process-consolidations]). A fork-consolidation moves only as much of its source's balance as fits below the target's sweep threshold, which the migration fork takes from the target's own registration before it applies any fork-consolidation. The source exits at the migration fork in any case. The rest of its balance waits until the source becomes withdrawable, 16384 epochs (about 73 days) later ([consensus-specs, Izar, `initiate_legacy_validator_exits`][izar-legacy-exits]).
+A fork-consolidation is applied only if its target is registered for itself at the migration fork and has not initiated an exit. The target fails this check when it initiates an exit, becomes the source of an EIP-7251 consolidation or gets a fork-consolidation of its own. Every validator consolidated into that target then exits at the migration fork as unregistered, unless, before the migration fork, the validator registers for itself again, the role holder consolidates it into another target, or the target, in the last case, registers for itself again. A fork-consolidation is also ignored if its source has not activated by the migration fork, is slashed or has initiated an exit, and the source then counts as unregistered ([consensus-specs, Izar, `process_consolidations`][izar-process-consolidations]). A fork-consolidation moves only as much of its source's balance as fits below the target's sweep threshold, which the migration fork takes from the target's own registration before it applies any fork-consolidation. The source exits at the migration fork in any case. The rest of its balance waits until the source becomes withdrawable, 16384 epochs (about 73 days) later ([consensus-specs, Izar, `initiate_legacy_validator_exits`][izar-legacy-exits]).
 
 ### The pauser committee
 
-The pauser committee can pause the gateway and the adapters for any duration. A pause long before the planned [freeze](#freeze-before-the-migration-fork) stops all registrations, and every validator without one exits at the migration fork. Only the Aragon Agent holds `RESUME_ROLE`, so lifting such a pause takes a DAO vote, and the DAO can revoke the committee's role. `pauseUntil` reverts while a contract is paused, so to extend a pause a DAO vote must first resume the contract.
+The pauser committee holds `PAUSE_ROLE` directly, because the freeze needs an exact date and length and must be repeated if the migration fork is postponed. So it can pause the gateway and the adapters for any duration and more than once. A pause long before the planned [freeze](#freeze-before-the-migration-fork) stops all registrations, and every validator without one exits at the migration fork. Lifting it takes a DAO vote, which can also revoke the committee's role. `pauseUntil` reverts while a contract is paused, so to extend a pause a DAO vote must first resume the contract. For emergencies, the CircuitBreaker Committee, a different multisig, can pause each contract once through `CircuitBreaker` ([LIP-34][lip-34]).
 
 ### Unchecked VRF data
 
@@ -434,6 +436,7 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 
 [lip-30]: ./lip-30.md
 [lip-33]: ./lip-33.md
+[lip-34]: ./lip-34.md
 [lip-35]: ./lip-35.md
 [lip-42]: ./lip-42.md
 [lip-47]: ./lip-47.md
