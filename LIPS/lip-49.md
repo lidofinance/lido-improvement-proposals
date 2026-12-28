@@ -27,9 +27,9 @@ This proposal lets anyone prove the leanXMSS public key of each registered valid
 
 ## Motivation
 
-In the current specification of the migration fork (Izar), a validator's leanXMSS public key replaces its BLS public key ([consensus-specs, Izar, `compute_validators`][izar-compute-validators]):
+In the current specification of the migration fork (Izar), a validator's leanXMSS public key replaces its BLS public key ([consensus-specs, Izar, `upgrade_validators_to_izar`][izar-upgrade-validators]):
 
-- A validator with a registration gets a public key derived from their PQ material.
+- A validator whose own registration is finalized in time gets the leanXMSS public key from that registration.
 - A validator without a registration gets a key derived from its BLS public key, and exits.
 
 An execution layer request names a validator by a 48-byte field. After the migration fork, the field holds 8 zero bytes followed by the leanXMSS public key, and the consensus layer ignores a request that names a BLS public key ([consensus-specs, Izar, `is_legacy_pubkey`][izar-legacy-pubkey]). A deposit that names a BLS public key is ignored, and its amount is not credited ([consensus-specs, Izar, `process_deposit_request`][izar-deposit-request]).
@@ -228,7 +228,7 @@ A fork that changes the beacon state containers takes a new verifier, which serv
 
 ## Rationale
 
-**Why nothing before the migration fork.** A registration can change, be replaced by a fork-consolidation, or be dropped by an exit until the fork. Proofs before the fork have to follow every change. The validator record after the fork is final, so one proof per key is enough.
+**Why nothing before the migration fork.** A registration can change or be replaced by a fork-consolidation until Ethereum stops processing registrations, shortly before the fork ([EIP-8588][eip-8588]). Earlier proofs would have to follow every change, and later ones would have only a few days. The validator record after the fork is final, so one proof per key is enough.
 
 **Why the validator index.** After the migration fork, the validator record no longer holds the BLS public key. The index is the only link between the record before the fork and the record after it.
 
@@ -258,6 +258,7 @@ The stored keys are correct only if these assumptions hold:
 - The migration fork derives keys and VRF roots with keccak256, as the staking modules compute them.
 - A deposited key never moves to another key index in its staking module, and a staking module ID always points to the same module address.
 - No two deposited keys have the same BLS public key.
+- Every validator of a deposited key is in the beacon state before the migration fork. Lido stops new validator deposits early enough for this.
 
 ### Permissionless proofs
 
@@ -281,14 +282,15 @@ A caller can only store a key that the beacon state holds, and a stored key neve
   - that contract, [EIP-8394][eip-8394] with the preregistration extension of [EIPs PR #12968][eip-8394-pr], rejects a key that is already used. No Lido contract maps a leanXMSS public key back to a Lido key, so this replaces the duplicate check.
 - **The format of `getSigningKeys` changes at the upgrade.** Off-chain tools that read keys must handle 40-byte keys from then on. Between the upgrade and the migration fork, the returned keys name no validator, since the consensus layer still expects BLS public keys. The core upgrade goes live hours before the fork, so this window is short.
 - **Staking modules without `BaseModule`.** The verifier reads keys only through `BaseModule`. Validators of other staking modules are expected to exit or be consolidated before the migration fork.
+- **Key rotation.** A proven key stays valid only while a validator cannot change its key. If a later fork adds key rotation, the staking modules need a way to update a proven key.
 - **stVaults are out of scope.** A `StakingVault` is the withdrawal address of its validators ([LIP-47][lip-47]).
 
 ## Links
 
 **Normative.** An implementation of this LIP needs these documents.
 
-- [consensus-specs, `specs/heze`][cs-heze] (unstable specification without a fork epoch, at `ce7e716e`)
-- [consensus-specs, `specs/izar`][cs-izar] (migration fork, unstable specification without a fork epoch, at `ce7e716e`)
+- [consensus-specs, `specs/heze`][cs-heze] (unstable specification without a fork epoch, at `127fed65`)
+- [consensus-specs, `specs/izar`][cs-izar] (migration fork, unstable specification without a fork epoch, at `127fed65`)
 - [EIP-4788: Beacon block root in the EVM][eip-4788]
 - [LIP-33: Community Staking Module v3 and Curated Module v2][lip-33]
 
@@ -296,6 +298,7 @@ A caller can only store a key that the beacon state holds, and a stored key neve
 
 - [EIP-8394: Post-quantum-ready deposit contract][eip-8394] (draft, at `98ec91fb`)
 - [EIPs PR #12968: Prevent Validator Deposit Front-Running][eip-8394-pr] (open, at `d5a394b6`)
+- [EIP-8588: Disable Post-Quantum Material Registration][eip-8588] (draft, at `61e1cfdc`)
 - [LIP-30: Triggerable Withdrawals Framework][lip-30]
 - [LIP-34: CircuitBreaker — Programmable panic layer][lip-34]
 - [LIP-35: Staking Router v3][lip-35]
@@ -315,13 +318,14 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 [eip-4788]: https://eips.ethereum.org/EIPS/eip-4788
 [eip-8394]: https://github.com/ethereum/EIPs/blob/98ec91fba9f2cd5226293c20b9a08dfb13d701b1/EIPS/eip-8394.md
 [eip-8394-pr]: https://github.com/ethereum/EIPs/blob/d5a394b68763d97ac45eae32bcf81aede9b47e90/EIPS/eip-8394.md
-[cs-heze]: https://github.com/ethereum/consensus-specs/tree/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/heze
-[cs-izar]: https://github.com/ethereum/consensus-specs/tree/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar
-[izar-compute-validators]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/fork.md#new-compute_validators
-[izar-legacy-pubkey]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/beacon-chain.md#new-is_legacy_pubkey
-[izar-legacy-xmss-pubkey]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/beacon-chain.md#new-compute_legacy_xmss_pubkey
-[izar-legacy-vrf-root]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/beacon-chain.md#new-compute_legacy_vrf_root
-[izar-deposit-request]: https://github.com/ethereum/consensus-specs/blob/ce7e716e50f4337cd40038257d9517ed2bd9b950/specs/izar/beacon-chain.md#modified-process_deposit_request
+[eip-8588]: https://github.com/ethereum/EIPs/blob/61e1cfdca08dbe8e153f0faa9e1955c13dd15be9/EIPS/eip-8588.md
+[cs-heze]: https://github.com/ethereum/consensus-specs/tree/127fed65c87db1f03456b73d93f0681a3f8783ca/specs/heze
+[cs-izar]: https://github.com/ethereum/consensus-specs/tree/127fed65c87db1f03456b73d93f0681a3f8783ca/specs/izar
+[izar-upgrade-validators]: https://github.com/ethereum/consensus-specs/blob/127fed65c87db1f03456b73d93f0681a3f8783ca/specs/izar/fork.md#new-upgrade_validators_to_izar
+[izar-legacy-pubkey]: https://github.com/ethereum/consensus-specs/blob/127fed65c87db1f03456b73d93f0681a3f8783ca/specs/izar/beacon-chain.md#new-is_legacy_pubkey
+[izar-legacy-xmss-pubkey]: https://github.com/ethereum/consensus-specs/blob/127fed65c87db1f03456b73d93f0681a3f8783ca/specs/izar/beacon-chain.md#new-compute_legacy_xmss_pubkey
+[izar-legacy-vrf-root]: https://github.com/ethereum/consensus-specs/blob/127fed65c87db1f03456b73d93f0681a3f8783ca/specs/izar/beacon-chain.md#new-compute_legacy_vrf_root
+[izar-deposit-request]: https://github.com/ethereum/consensus-specs/blob/127fed65c87db1f03456b73d93f0681a3f8783ca/specs/izar/beacon-chain.md#modified-process_deposit_request
 [sm-verifier]: https://github.com/lidofinance/staking-modules/blob/dabbc41173d724c892df5c944161bbaf3d4c349c/src/Verifier.sol
 
 [lip-30]: ./lip-30.md
