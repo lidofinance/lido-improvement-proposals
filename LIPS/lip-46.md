@@ -170,11 +170,17 @@ function addPQConsolidationRequests(
     bytes[] calldata sourceBLSPubkeys,
     bytes[] calldata targetBLSPubkeys
 ) external;
+
+function shutdown() external;
+
+function isShutdown() external view returns (bool);
 ```
 
 Only a holder of `ADD_PQ_REGISTRATION_REQUEST_ROLE` can call `addPQRegistrationRequests`, and only a holder of `ADD_PQ_CONSOLIDATION_REQUEST_ROLE` can call `addPQConsolidationRequests`. The gateway does not check what a request contains. Both functions send all requests to `WithdrawalVault` in one call.
 
-While the gateway is paused, both functions revert. A pause does not touch the requests that the registration contract already holds. Apart from the pause, the gateway has no state that opens or closes registrations, and it does not limit the number of requests.
+While the gateway is paused or shut down, both functions revert. A pause does not touch the requests that the registration contract already holds. Apart from the pause and the shutdown, the gateway has no state that opens or closes registrations, and it does not limit the number of requests.
+
+Only a holder of `SHUTDOWN_ROLE` can call `shutdown`. A shutdown is permanent: a resume does not undo it.
 
 ### WithdrawalVault
 
@@ -182,7 +188,7 @@ The registration contract records its caller as the request's source address, so
 
 ```solidity
 address public immutable PQ_REQUEST_GATEWAY;
-address public immutable PQ_REGISTRATION_REQUEST;
+address public immutable PQ_REGISTRATION_REQUEST_SETTER;
 
 function addPQRegistrationRequests(
     bytes[] calldata blsPubkeys,
@@ -195,20 +201,26 @@ function addPQConsolidationRequests(
     bytes[] calldata sourceBLSPubkeys,
     bytes[] calldata targetBLSPubkeys
 ) external;
+
+function setPQRegistrationRequest(address pqRegistrationRequest) external;
+
+function getPQRegistrationRequest() external view returns (address);
 ```
 
 Only `PQ_REQUEST_GATEWAY` can call the two entry points.
+
+Only `PQ_REGISTRATION_REQUEST_SETTER` can call `setPQRegistrationRequest`, and only once.
 
 ### Sending requests
 
 `WithdrawalVault` sends both kinds of request. The code is in its base contract `WithdrawalVaultEIP7685`, next to the EIP-7002 and EIP-7251 requests.
 
-- **Address.** `PQ_REGISTRATION_REQUEST` is `VALIDATOR_PQ_REGISTRATION_REQUEST_PREDEPLOY_ADDRESS` of [EIP-8483][eip-8483].
+- **Address.** The setter sets the registration contract's address once, to `VALIDATOR_PQ_REGISTRATION_REQUEST_PREDEPLOY_ADDRESS` of [EIP-8483][eip-8483].
 - **Lengths.** `WithdrawalVault` checks that every BLS public key, every PQ material and every proof of possession has the length that [EIP-8483][eip-8483] gives it. It also checks that the arrays of one call have the same length and are not empty.
 - **Values.** `WithdrawalVault` reverts if a sweep threshold is below 32 ETH or above 8192 ETH, because the migration fork ignores such a threshold. It also reverts if the source and the target of a fork-consolidation are the same key. The registration contract checks neither.
 - **Requests.** `WithdrawalVault` reverts if the registration contract has no code at its address, because a call to such an address would succeed. For each request, it calls the registration contract without value, with the calldata that [EIP-8483][eip-8483] defines for its kind. If a call fails, it reverts with the calldata of the failed request.
 
-So a call of either kind reverts until the registration contract is deployed. It also reverts from the registration stop on, because the registration contract's queue is then disabled ([EIP-8483, "System call"][eip-8483-system-call] and [EIP-8588][eip-8588]).
+So a call of either kind reverts until the registration contract's address is set and the contract is deployed. It also reverts from the registration stop on, because the registration contract's queue is then disabled ([EIP-8483, "System call"][eip-8483-system-call] and [EIP-8588][eip-8588]).
 
 ### Events
 
@@ -256,6 +268,7 @@ Only `WithdrawalVault` can send requests for the staking modules' validators, so
 | `DEFAULT_ADMIN_ROLE` | Gateway and every adapter | Aragon Agent | Grant and revoke the other roles |
 | `PAUSE_ROLE` | Gateway and every adapter | Pauser committee, `CircuitBreaker`, Reseal Manager | Pause the contract |
 | `RESUME_ROLE` | Gateway and every adapter | Aragon Agent, Reseal Manager | Resume the contract |
+| `SHUTDOWN_ROLE` | Gateway | CircuitBreaker Committee | Call `shutdown` |
 | `ADD_PQ_REGISTRATION_REQUEST_ROLE` | Gateway | Each PQ registration adapter | Call `addPQRegistrationRequests` |
 | `ADD_PQ_CONSOLIDATION_REQUEST_ROLE` | Gateway | The PQ consolidation adapter | Call `addPQConsolidationRequests` |
 | `REGISTER_PQ_CONSOLIDATION_ROLE` | PQ consolidation adapter | Set by the DAO | Call `registerPQConsolidations` |
@@ -294,15 +307,15 @@ The DAO controls every upgrade in this LIP.
 | PQ request gateway | New contract | Not upgradable, no proxy |
 | `WithdrawalVault` | New implementation with the two entry points and the gateway address. A new `finalizeUpgrade_vN` function raises its contract version by one | `WithdrawalsManagerProxy`, existing |
 
-The upgrades do not change any existing storage layout. `WithdrawalVault` gets two immutable values and no new storage.
+The upgrades do not change any existing storage layout. `WithdrawalVault` gets two immutable values and one storage slot for the registration contract's address.
 
 **A new adapter.** The DAO grants the old adapter's gateway role to the new adapter and revokes it from the old one. The registrants stay in the old adapter, so each owner address sets its registrant again. A new contract starts unpaused, so a replacement during the freeze must be paused in the same vote.
 
 **A new gateway.** `WithdrawalVault` and the adapters keep the gateway address as an immutable value. So replacing the gateway takes a new implementation of `WithdrawalVault`, new adapters and role grants for the new gateway. The registrants stay in the old adapters, so each owner address sets its registrant again. A new contract starts unpaused, so a replacement during the freeze must be paused in the same vote.
 
-**A new registration contract.** `WithdrawalVault` keeps the registration contract's address, the field lengths and the sweep threshold range in its bytecode. So if the registration contract or the leanXMSS verifier changes, the DAO has to upgrade `WithdrawalVault`. The gateway, the adapters and the registrants stay.
+**A new registration contract.** `WithdrawalVault` keeps the field lengths and the sweep threshold range in its bytecode, and the registration contract's address cannot change once set. So if the registration contract or the leanXMSS verifier changes, the DAO has to upgrade `WithdrawalVault`. The gateway, the adapters and the registrants stay.
 
-**Switch-off.** The registration path stops when the DAO revokes the gateway roles from the adapters, or when the registration contract's queue is disabled. Neither needs an upgrade.
+**Switch-off.** The registration path stops when the DAO revokes the gateway roles from the adapters, when the gateway is shut down, or when the registration contract's queue is disabled. None needs an upgrade.
 
 ## Rationale
 
