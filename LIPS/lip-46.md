@@ -63,11 +63,12 @@ This LIP uses these terms:
 - **Fork-consolidation.** A request whose PQ material is 32 zero bytes followed by the BLS public key of a target validator. It registers the validator to be consolidated into the target at the migration fork. EIP-8483 calls it a consolidation. It is not an [EIP-7251][eip-7251] consolidation, which this LIP always names as such.
 - **Deployment.** The moment the registration contract appears at its address. From then on it verifies and queues requests.
 - **Activation.** The moment the fork that includes EIP-8483 goes live. From then on the consensus layer processes the queued requests.
-- **Migration fork.** The later fork that moves validator signatures from BLS to post-quantum signatures. From then on the consensus layer uses the registrations and no longer processes registration requests.
+- **Registration stop.** The moment, shortly before the migration fork, when Ethereum disables the registration contract. From then on the contract rejects new requests, and a request still in its queue never reaches the consensus layer ([EIP-8588][eip-8588]).
+- **Migration fork.** The later fork that moves validator signatures from BLS to post-quantum signatures. From then on the consensus layer uses the registrations.
 
 A successful transaction does not mean that the consensus layer holds the registration. The consensus layer processes queued requests only from activation on. It ignores a request that fails a check ([EIP-8483, "Requests queued before activation"][eip-8483-requests-queued-before-activation] and ["Ignored requests"][eip-8483-ignored-requests]). The Lido contracts work the same way before and after activation (Figure 2).
 
-![Timeline with three moments: deployment, activation and the migration fork. Before activation, requests wait in the registration contract's queue, and registration monitoring forecasts. After activation, the consensus layer processes the requests, and registration monitoring reads the beacon state and forecasts.](./assets/lip-46/activation_timeline.png)
+![Timeline with three moments: deployment, activation and the registration stop. Before activation, requests wait in the registration contract's queue, and registration monitoring forecasts. After activation, the consensus layer processes the requests, and registration monitoring reads the beacon state and forecasts.](./assets/lip-46/activation_timeline.png)
 
 *Figure 2. Before and after EIP-8483 activates.*
 
@@ -207,7 +208,7 @@ Only `PQ_REQUEST_GATEWAY` can call the two entry points.
 - **Values.** `WithdrawalVault` reverts if a sweep threshold is below 32 ETH or above 8192 ETH, because the migration fork ignores such a threshold. It also reverts if the source and the target of a fork-consolidation are the same key. The registration contract checks neither.
 - **Requests.** `WithdrawalVault` reverts if the registration contract has no code at its address, because a call to such an address would succeed. For each request, it calls the registration contract without value, with the calldata that [EIP-8483][eip-8483] defines for its kind. If a call fails, it reverts with the calldata of the failed request.
 
-So a call of either kind reverts until the registration contract is deployed. It also reverts while the registration contract's queue is disabled, a state that EIP-8483 reserves for the migration fork ([EIP-8483, "System call"][eip-8483-system-call]).
+So a call of either kind reverts until the registration contract is deployed. It also reverts from the registration stop on, because the registration contract's queue is then disabled ([EIP-8483, "System call"][eip-8483-system-call] and [EIP-8588][eip-8588]).
 
 ### Events
 
@@ -244,9 +245,9 @@ Both events are in the ABI of `WithdrawalVault`. `request` is the exact calldata
 
 ### Freeze before the migration fork
 
-Before the migration fork, the pauser committee that the DAO sets pauses the contracts with `pauseUntil` in two steps: first every PQ registration adapter, then the gateway. Between the two steps, the PQ consolidation adapter still works, and no node operator can replace a fork-consolidation. The dates of both steps are set once the migration fork has a date. Both pauses last until after the migration fork.
+Before the registration stop, the pauser committee that the DAO sets pauses the contracts with `pauseUntil` in two steps: first every PQ registration adapter, then the gateway. Between the two steps, the PQ consolidation adapter still works, and no node operator can replace a fork-consolidation. The dates of both steps are set once the registration stop has a date. Both pauses last until after the migration fork.
 
-Only `WithdrawalVault` can send requests for the staking modules' validators, so the gateway pause freezes their registrations. Once the consensus layer has processed the last queued Lido request and that block is finalized, their registrations cannot change before the migration fork. A registration counts at the migration fork only if it is finalized ([consensus-specs, Izar, `upgrade_validators_to_izar`][izar-upgrade-validators]). A later request replaces even a finalized registration, so a validator whose last processed request is not finalized in time counts as unregistered. So the gateway pause must leave time for the queued requests: the consensus layer has to process them before it stops processing registration requests, and finalize them before the migration fork. Lido proves the registrations after the migration fork, as [LIP-49][lip-49] specifies.
+Only `WithdrawalVault` can send requests for the staking modules' validators, so the gateway pause freezes their registrations. Once the consensus layer has processed the last queued Lido request and that block is finalized, their registrations cannot change before the migration fork. A registration counts at the migration fork only if it is finalized ([consensus-specs, Izar, `upgrade_validators_to_izar`][izar-upgrade-validators]). A later request replaces even a finalized registration, so a validator whose last processed request is not finalized in time counts as unregistered. So the gateway pause must leave time for the queued requests: the consensus layer has to process them before the registration stop, and finalize them before the migration fork. Lido proves the registrations after the migration fork, as [LIP-49][lip-49] specifies.
 
 ### Roles
 
@@ -358,7 +359,7 @@ A fork-consolidation is applied only if its target is registered for itself at t
 
 ### The pauser committee
 
-The pauser committee holds `PAUSE_ROLE` directly, because the freeze needs an exact date and length and must be repeated if the migration fork is postponed. So it can pause the gateway and the adapters for any duration and more than once. A pause long before the planned [freeze](#freeze-before-the-migration-fork) stops all registrations, and every validator without one exits at the migration fork. Lifting it takes a DAO vote, which can also revoke the committee's role. `pauseUntil` reverts while a contract is paused, so to extend a pause a DAO vote must first resume the contract. For emergencies, the CircuitBreaker Committee, a different multisig, can pause each contract once through `CircuitBreaker` ([LIP-34][lip-34]).
+The pauser committee holds `PAUSE_ROLE` directly, because the freeze needs an exact date and length and must be repeated if the registration stop or the migration fork is postponed. So it can pause the gateway and the adapters for any duration and more than once. A pause long before the planned [freeze](#freeze-before-the-migration-fork) stops all registrations, and every validator without one exits at the migration fork. Lifting it takes a DAO vote, which can also revoke the committee's role. `pauseUntil` reverts while a contract is paused, so to extend a pause a DAO vote must first resume the contract. For emergencies, the CircuitBreaker Committee, a different multisig, can pause each contract once through `CircuitBreaker` ([LIP-34][lip-34]).
 
 ### Unchecked VRF data
 
@@ -366,7 +367,7 @@ No contract checks the part of the PQ material that follows the leanXMSS public 
 
 ### Denial of service
 
-A third party can add its own requests to the registration contract's queue. After activation, the consensus layer processes a limited number of requests per block, so these requests delay the ones behind them. They cannot remove or change a Lido registration. The consensus layer ignores a request from a different source address before it compares the leanXMSS public key with the other registrations. A delay matters near the [freeze](#freeze-before-the-migration-fork): a Lido request that is not processed and finalized in time does not count at the migration fork. So the freeze leaves a margin for the queue, and registration monitoring tracks the queue position of Lido's last requests.
+A third party can add its own requests to the registration contract's queue. After activation, the consensus layer processes a limited number of requests per block, so these requests delay the ones behind them. They cannot remove or change a Lido registration. The consensus layer ignores a request from a different source address before it compares the leanXMSS public key with the other registrations. A delay matters near the [freeze](#freeze-before-the-migration-fork): a Lido request that is still queued at the registration stop is lost, and one that is not finalized in time does not count at the migration fork. So the freeze leaves a margin for the queue, and registration monitoring tracks the queue position of Lido's last requests.
 
 ## Failure Modes
 
@@ -401,6 +402,7 @@ A request is ignored, for example, when the consensus layer processes it before 
 
 - [consensus-specs, `specs/izar`][cs-izar] (migration fork, unstable specification without a fork epoch, at `a2e9a122`)
 - [EIP-8561: Raise Maximum Effective Balance to 8192 ETH][eip-8561] (Draft, at `7dcb5d6f`)
+- [EIP-8588: Disable Post-Quantum Material Registration][eip-8588] (Draft, at `61e1cfdc`)
 - [LIP-35: Staking Router v3][lip-35]
 - [LIP-42: Curated Module v2 Phase 2. ValMart][lip-42]
 - [LIP-47: PQ Material Registration for stVaults][lip-47]
@@ -422,6 +424,7 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 [eip-8483-requests-queued-before-activation]: https://github.com/ethereum/EIPs/blob/abd196349a5a41cf52b3edf169dca04180cf088d/EIPS/eip-8483.md#requests-queued-before-activation
 [eip-8483-system-call]: https://github.com/ethereum/EIPs/blob/abd196349a5a41cf52b3edf169dca04180cf088d/EIPS/eip-8483.md#system-call
 [eip-8561]: https://github.com/ethereum/EIPs/blob/7dcb5d6f9035d9b0316f1c62680096a52b712fac/EIPS/eip-8561.md
+[eip-8588]: https://github.com/ethereum/EIPs/blob/61e1cfdca08dbe8e153f0faa9e1955c13dd15be9/EIPS/eip-8588.md
 [cs-heze]: https://github.com/ethereum/consensus-specs/tree/a2e9a12251796d8574ed1fbd95be02409147cbd0/specs/heze
 [cs-validator-request]: https://github.com/ethereum/consensus-specs/blob/a2e9a12251796d8574ed1fbd95be02409147cbd0/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request
 [cs-izar]: https://github.com/ethereum/consensus-specs/tree/a2e9a12251796d8574ed1fbd95be02409147cbd0/specs/izar
