@@ -5,7 +5,7 @@ status: WIP
 author: Raman Siamionau (@F4ever)
 discussions-to: <create a thread on https://research.lido.fi/ and drop the link here>
 created: 2026-11-16
-updated: 2026-11-30
+updated: 2026-12-29
 ---
 
 # LIP-44. Optimistic Top-Ups for `0x02` Validators
@@ -49,7 +49,7 @@ The top-up depositor sends a top-up through a new DSM function. A top-up goes ou
 2. Each guardian checks the deposited keys in each block, as today. On a front-run, the guardian pauses the DSM.
 3. After the block distance, the depositor bot calls `DSM.topUpBufferedEther` through the top-up depositor with the node operator and the index of each key and a limit for each key.
 4. The DSM checks the caller, the pause and the block distance, and calls `StakingRouter.topUp`.
-5. The module checks that each key is deposited and returns its public key and an amount. The amount is zero for a withdrawn, slashed or exited key, for a key of a node operator that reached its target limit, and for a key with less than 2 ETH of headroom. StakingRouter deposits the ETH to the returned public keys. StakingRouter and the DSM store the block as the last deposit block.
+5. The module checks that each key is deposited and returns its public key and an amount. The amount is zero for a withdrawn, slashed or exited key, for a key of a node operator that is above its target limit, and for a key with less than 2 ETH of headroom. StakingRouter deposits the ETH to the returned public keys. StakingRouter and the DSM store the block as the last deposit block.
 
 The module limits each amount by the balance and the status of the key (requirements 4 and 5 in [Staking modules](#staking-modules)). It learns them from consensus-layer proofs: [LIP-42](./lip-42.md#new-balance-tracking-mechanism-for-cmv2) specifies how they update `keyAllocatedBalance`, and [proof-based exit accounting](./lip-42.md#proof-based-exit-accounting) covers exits.
 
@@ -167,7 +167,7 @@ A staking module that receives optimistic top-ups must meet these requirements. 
 | 2 | A key becomes deposited only in `obtainDepositData`, which StakingRouter calls from `deposit` | Exists for the deposit path. To confirm for migration and administrative functions | Exists for the deposit path. To confirm for migration and administrative functions |
 | 3 | `allocateDeposits` returns the public key of each key from its storage together with the amount, in the order of the call | New. Today it takes the public keys from the caller and checks them with `SigningKeys.verifySigningKey`. The early return of an empty array for a zero `maxDepositAmount` is removed. The deposited-key check of requirement 1, done in the same loop today, stays | New. Same as Curated Module v2. It already returns one amount for each key. The head-of-queue check of requirement 1, done next to the key verification today, stays |
 | 4 | The amount for a key is at most the smaller of the limit from the top-up depositor and `2,016 ETH − keyAllocatedBalance`, rounded down to a multiple of 2 ETH. A key with less than 2 ETH of headroom gets zero. Duplicate keys in one call share this headroom | Exists: `capTopUpLimitsByKeyBalance` and `TOP_UP_STEP` of 2 ETH | Exists: `capTopUpLimitsByKeyBalance` and `TOP_UP_STEP` of 2 ETH. A duplicate key reverts, because only the head of the queue is accepted |
-| 5 | A zero amount is not an error. The module gives a zero amount without a revert to a withdrawn, slashed or exited key, to a key of a node operator that reached its target limit, and to a key with less than 2 ETH of headroom (requirement 4). In the `0x02` CSM a key whose limit is zero after requirement 4 leaves its top-up queue, so a call that only cleans the queue does not revert (requirement 3) | Withdrawn and slashed: exists. Target limit: exists. Exited: [LIP-42](./lip-42.md#proof-based-exit-accounting) | Withdrawn and slashed: exists. Target limit: exists. Exited: [LIP-42](./lip-42.md#proof-based-exit-accounting) |
+| 5 | A zero amount is not an error. The module gives a zero amount without a revert to a withdrawn, slashed or exited key, to a key of a node operator that is above its target limit, and to a key with less than 2 ETH of headroom (requirement 4). In the `0x02` CSM a key whose limit is zero after requirement 4 leaves its top-up queue, so a call that only cleans the queue does not revert (requirement 3) | Withdrawn and slashed: exists. Target limit: exists. Exited: [LIP-42](./lip-42.md#proof-based-exit-accounting) | Withdrawn and slashed: exists. Target limit: exists. Exited: [LIP-42](./lip-42.md#proof-based-exit-accounting) |
 | 6 | After a partial withdrawal, `keyAllocatedBalance` decreases, so the key can receive top-ups again | [LIP-42](./lip-42.md#new-balance-tracking-mechanism-for-cmv2) | Not needed: [LIP-38](./lip-38.md) disables partial withdrawals for it |
 
 **The new `allocateDeposits`.** The function loses the `pubkeys` argument and returns the public keys with the amounts:
