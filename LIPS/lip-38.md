@@ -228,10 +228,12 @@ The calculation works **per CMv2 node operator id**. It uses the same weights an
 - **`operatorWeight`** — the operator's **effective** weight `ew_i = w_i × share_i / 10,000`, as returned by `getOperatorWeights` ([LIP-35](./lip-35.md)).
 - **`moduleTotalWeight`** — the sum of `operatorWeight` over all operators of the module.
 - **`externalStake`** — the operator's share of its group's external stake, `es_i = totalExternalStake × ew_i / Σ ew_group`. `0` for an operator whose group has no external operators.
-- **`totalExternalStake`** — the active CMv1 balance of the group's `ExternalOperator` records ([LIP-33](./lip-33.md#accounting-for-the-external-stake)) **minus their in-flight withdrawals**, counted per validator by the [In-flight withdrawals](#in-flight-withdrawals) rules **without the horizon `T`**, including requests added earlier in this report.
-- **`currentStake`** = active CMv2 balance − in-flight withdrawals + incoming deposits + `externalStake`, where:
+- **`totalExternalStake`** — the active CMv1 balance of the group's `ExternalOperator` records ([LIP-33](./lip-33.md#accounting-for-the-external-stake)), excluding consolidation sources in the same way, **minus their in-flight withdrawals**, counted per validator by the [In-flight withdrawals](#in-flight-withdrawals) rules **without the horizon `T`**, including requests added earlier in this report.
+- **`currentStake`** = active CMv2 balance − in-flight withdrawals + incoming deposits + incoming consolidations + `externalStake`, where:
+  - **active CMv2 balance** excludes validators that are the source of an entry in CL `pending_consolidations` at `refSlot`;
   - **in-flight withdrawals** are counted per validator by the [In-flight withdrawals](#in-flight-withdrawals) rules **without the horizon `T`**, including requests added earlier in this report, and only for validators included in the active balance;
-  - **incoming deposits** are the operator's deposits and top-ups in CL `pending_deposits` at `refSlot`.
+  - **incoming deposits** are the operator's deposits and top-ups in CL `pending_deposits` at `refSlot`;
+  - **incoming consolidations** are the balances of Lido validators that are the source of an entry in CL `pending_consolidations` at `refSlot` whose target is the operator's validator. The stake counts for the target's operator until the CL moves it.
 - **`moduleStake`** — the sum of `currentStake` over all operators of the module.
 - **`targetStake`** = `moduleStake × operatorWeight / moduleTotalWeight`.
 
