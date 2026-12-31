@@ -266,8 +266,8 @@ Only `WithdrawalVault` can send requests for the staking modules' validators, so
 | Role | Contract | Holder | Allows |
 |---|---|---|---|
 | `DEFAULT_ADMIN_ROLE` | Gateway and every adapter | Aragon Agent | Grant and revoke the other roles |
-| `PAUSE_ROLE` | Gateway and every adapter | Pauser committee, `CircuitBreaker`, Reseal Manager | Pause the contract |
-| `RESUME_ROLE` | Gateway and every adapter | Aragon Agent, Reseal Manager | Resume the contract |
+| `PAUSE_ROLE` | Gateway and every adapter | Pauser committee | Pause the contract |
+| `RESUME_ROLE` | Gateway and every adapter | Pauser committee | Resume the contract |
 | `SHUTDOWN_ROLE` | Gateway | CircuitBreaker Committee | Call `shutdown` |
 | `ADD_PQ_REGISTRATION_REQUEST_ROLE` | Gateway | Each PQ registration adapter | Call `addPQRegistrationRequests` |
 | `ADD_PQ_CONSOLIDATION_REQUEST_ROLE` | Gateway | The PQ consolidation adapter | Call `addPQConsolidationRequests` |
@@ -313,7 +313,7 @@ The upgrades do not change any existing storage layout. `WithdrawalVault` gets t
 
 **A new gateway.** `WithdrawalVault` and the adapters keep the gateway address as an immutable value. So replacing the gateway takes a new implementation of `WithdrawalVault`, new adapters and role grants for the new gateway. The registrants stay in the old adapters, so each owner address sets its registrant again. A new contract starts unpaused, so a replacement during the freeze must be paused in the same vote.
 
-**A new registration contract.** `WithdrawalVault` keeps the field lengths and the sweep threshold range in its bytecode, and the registration contract's address cannot change once set. So if the registration contract or the leanXMSS verifier changes, the DAO has to upgrade `WithdrawalVault`. The gateway, the adapters and the registrants stay.
+**A new registration contract.** `WithdrawalVault` keeps the field lengths and the sweep threshold range in its bytecode, and the registration contract's address cannot change once set. So if the registration contract or the leanXMSS verifier changes after the address is set, or if a change affects these values, the DAO has to upgrade `WithdrawalVault`. The gateway, the adapters and the registrants stay, unless the gateway was shut down.
 
 **Switch-off.** The registration path stops when the DAO revokes the gateway roles from the adapters, when the gateway is shut down, or when the registration contract's queue is disabled. None needs an upgrade.
 
@@ -372,7 +372,7 @@ A fork-consolidation is applied only if its target is registered for itself at t
 
 ### The pauser committee
 
-The pauser committee holds `PAUSE_ROLE` directly, because the freeze needs an exact date and length and must be repeated if the registration stop or the migration fork is postponed. So it can pause the gateway and the adapters for any duration and more than once. A pause long before the planned [freeze](#freeze-before-the-migration-fork) stops all registrations, and every validator without one exits at the migration fork. Lifting it takes a DAO vote, which can also revoke the committee's role. `pauseUntil` reverts while a contract is paused, so to extend a pause a DAO vote must first resume the contract. For emergencies, the CircuitBreaker Committee, a different multisig, can pause each contract once through `CircuitBreaker` ([LIP-34][lip-34]).
+The pauser committee holds `PAUSE_ROLE` directly, because the freeze needs an exact date and length and must be repeated if the registration stop or the migration fork is postponed. So it can pause the gateway and the adapters for any duration and more than once. A pause long before the planned [freeze](#freeze-before-the-migration-fork) stops all registrations, and every validator without one exits at the migration fork. The committee also holds `RESUME_ROLE`, so it can lift the pause, and a DAO vote can revoke both roles. `pauseUntil` reverts while a contract is paused, so to extend a pause the committee must first resume the contract. For emergencies, the CircuitBreaker Committee, a different multisig, can shut the gateway down. It calls the gateway directly, not through `CircuitBreaker` ([LIP-34][lip-34]).
 
 ### Unchecked VRF data
 
@@ -388,7 +388,7 @@ A third party can add its own requests to the registration contract's queue. Aft
 
 A request is ignored, for example, when the consensus layer processes it before it adds the validator of a new deposit. The same request, with the same proof of possession, is valid later. A fork-consolidation is ignored if the consensus layer processes it before the target's own registration. The role holder sends it again.
 
-**The gateway is paused before the planned freeze.** No validator of the staking modules can register or change its registration until the pause ends or a DAO vote resumes the gateway. The gateway emits `Paused` with the duration of the pause (see [The pauser committee](#the-pauser-committee)).
+**The registration contract changes after the DAO vote.** The DAO votes on this LIP before the registration contract is final, so the setter sets its address only once that contract is deployed and final. A redeployment before that, with the same interface and behaviour, changes nothing for the contracts in this LIP. If the new contract keeps the interface but handles a request differently, the requests that `WithdrawalVault` builds would have another effect, and no contract in this LIP can detect that. The CircuitBreaker Committee then shuts the gateway down. It can do so before the new contract is deployed and before the address is set, so that neither a mistake nor a compromise of the setter can connect the contracts in this LIP to it. After the shutdown, no registration and no fork-consolidation can be sent until a DAO vote installs contracts that match the new registration contract (see [Upgradability](#upgradability)).
 
 ## Known Issues
 
@@ -405,9 +405,9 @@ A request is ignored, for example, when the consensus layer processes it before 
 
 **Normative.** An implementation of this LIP needs these documents.
 
-- [EIP-8483: Post-Quantum Material Registration][eip-8483] (Draft, at `abd19634`)
+- [EIP-8483: Post-Quantum Material Registration][eip-8483] (Draft, at `f47b12ce`)
 - [consensus-specs, `specs/heze`][cs-heze] (unstable specification without a fork epoch, at `a2e9a122`)
-- [sys-asm: registration contracts][sys-asm-main] (at `ff99c158`)
+- [sys-asm: registration contracts][sys-asm-main] (at `6eedcea1`)
 - [LIP-30: Triggerable Withdrawals Framework][lip-30]
 - [LIP-33: Community Staking Module v3 and Curated Module v2][lip-33]
 
@@ -428,14 +428,14 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 <!-- Pinned versions of the sources. A new version of a source changes only the hashes in this block and in Links. -->
 
 [eip-7251]: https://eips.ethereum.org/EIPS/eip-7251
-[eip-8483]: https://github.com/ethereum/EIPs/blob/abd196349a5a41cf52b3edf169dca04180cf088d/EIPS/eip-8483.md
-[eip-8483-abstract]: https://github.com/ethereum/EIPs/blob/abd196349a5a41cf52b3edf169dca04180cf088d/EIPS/eip-8483.md#abstract
-[eip-8483-authorization-by-source-address]: https://github.com/ethereum/EIPs/blob/abd196349a5a41cf52b3edf169dca04180cf088d/EIPS/eip-8483.md#authorization-by-source-address
-[eip-8483-gas-cost]: https://github.com/ethereum/EIPs/blob/abd196349a5a41cf52b3edf169dca04180cf088d/EIPS/eip-8483.md#gas-cost-before-and-after-activation
-[eip-8483-ignored-requests]: https://github.com/ethereum/EIPs/blob/abd196349a5a41cf52b3edf169dca04180cf088d/EIPS/eip-8483.md#ignored-requests
-[eip-8483-public-pq-material]: https://github.com/ethereum/EIPs/blob/abd196349a5a41cf52b3edf169dca04180cf088d/EIPS/eip-8483.md#public-pq-material
-[eip-8483-requests-queued-before-activation]: https://github.com/ethereum/EIPs/blob/abd196349a5a41cf52b3edf169dca04180cf088d/EIPS/eip-8483.md#requests-queued-before-activation
-[eip-8483-system-call]: https://github.com/ethereum/EIPs/blob/abd196349a5a41cf52b3edf169dca04180cf088d/EIPS/eip-8483.md#system-call
+[eip-8483]: https://github.com/ethereum/EIPs/blob/f47b12ce76f518c65223aa782e7defa3f8bf5e9e/EIPS/eip-8483.md
+[eip-8483-abstract]: https://github.com/ethereum/EIPs/blob/f47b12ce76f518c65223aa782e7defa3f8bf5e9e/EIPS/eip-8483.md#abstract
+[eip-8483-authorization-by-source-address]: https://github.com/ethereum/EIPs/blob/f47b12ce76f518c65223aa782e7defa3f8bf5e9e/EIPS/eip-8483.md#authorization-by-source-address
+[eip-8483-gas-cost]: https://github.com/ethereum/EIPs/blob/f47b12ce76f518c65223aa782e7defa3f8bf5e9e/EIPS/eip-8483.md#gas-cost-before-and-after-activation
+[eip-8483-ignored-requests]: https://github.com/ethereum/EIPs/blob/f47b12ce76f518c65223aa782e7defa3f8bf5e9e/EIPS/eip-8483.md#ignored-requests
+[eip-8483-public-pq-material]: https://github.com/ethereum/EIPs/blob/f47b12ce76f518c65223aa782e7defa3f8bf5e9e/EIPS/eip-8483.md#public-pq-material
+[eip-8483-requests-queued-before-activation]: https://github.com/ethereum/EIPs/blob/f47b12ce76f518c65223aa782e7defa3f8bf5e9e/EIPS/eip-8483.md#requests-queued-before-activation
+[eip-8483-system-call]: https://github.com/ethereum/EIPs/blob/f47b12ce76f518c65223aa782e7defa3f8bf5e9e/EIPS/eip-8483.md#system-call
 [eip-8561]: https://github.com/ethereum/EIPs/blob/7dcb5d6f9035d9b0316f1c62680096a52b712fac/EIPS/eip-8561.md
 [eip-8588]: https://github.com/ethereum/EIPs/blob/61e1cfdca08dbe8e153f0faa9e1955c13dd15be9/EIPS/eip-8588.md
 [cs-heze]: https://github.com/ethereum/consensus-specs/tree/a2e9a12251796d8574ed1fbd95be02409147cbd0/specs/heze
@@ -448,7 +448,7 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 [izar-legacy-pubkey]: https://github.com/ethereum/consensus-specs/blob/a2e9a12251796d8574ed1fbd95be02409147cbd0/specs/izar/beacon-chain.md#new-is_legacy_pubkey
 [izar-apply-deposit]: https://github.com/ethereum/consensus-specs/blob/a2e9a12251796d8574ed1fbd95be02409147cbd0/specs/izar/beacon-chain.md#modified-apply_pending_deposit
 [izar-deposit-request]: https://github.com/ethereum/consensus-specs/blob/a2e9a12251796d8574ed1fbd95be02409147cbd0/specs/izar/beacon-chain.md#modified-process_deposit_request
-[sys-asm-main]: https://github.com/ethereum/sys-asm/blob/ff99c1581c51675bf01bd496bd4a985732437574/src/pq_validator_registrations/main.eas
+[sys-asm-main]: https://github.com/ethereum/sys-asm/blob/6eedcea154707b6e8405cd4eb0863e3fe9f7f1ba/src/pq_validator_registrations/main.eas
 
 [lip-30]: ./lip-30.md
 [lip-33]: ./lip-33.md
