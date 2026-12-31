@@ -1,16 +1,16 @@
 ---
 lip: 46
 title: PQ Material Registration for Staking Modules
-status: WIP
+status: Proposed
 author: Vladimir Gorkavenko (@vgorkavenko), Dmitry Gusakov (@dgusakov)
-discussions-to: TBD
+discussions-to: https://research.lido.fi/t/lido-core-staking-pqai-plan/12348
 created: 2026-12-04
 ---
 
 # LIP-46. PQ Material Registration for Staking Modules
 
 > [!WARNING]
-> **This LIP is a work in progress.** None of the Ethereum specifications it builds on is final yet. [Links](#links) gives their current state and versions.
+> **The Ethereum specifications this LIP builds on are not final yet.** [Links](#links) gives their current state and versions.
 
 ## Simple Summary
 
@@ -126,7 +126,7 @@ The adapter uses `PausableUntil`, with the same pause and resume functions as th
 
 ### PQ consolidation adapter
 
-The PQ consolidation adapter takes fork-consolidations from the holder of `REGISTER_PQ_CONSOLIDATION_ROLE`. It keeps two immutable values: the address of the PQ request gateway and the address of one staking module. Both the source and the target of every fork-consolidation belong to that staking module. The adapter reads the keys through the `IStakingModule` interface.
+The PQ consolidation adapter takes fork-consolidations from the holder of `REGISTER_PQ_CONSOLIDATION_ROLE`. It keeps two immutable values: the address of the PQ request gateway and the address of one staking module, Curated Module v2. Both the source and the target of every fork-consolidation belong to that staking module. The adapter reads the keys through the `IStakingModule` interface.
 
 ```solidity
 struct PQConsolidation {
@@ -209,7 +209,7 @@ function getPQRegistrationRequest() external view returns (address);
 
 Only `PQ_REQUEST_GATEWAY` can call the two entry points.
 
-Only `PQ_REGISTRATION_REQUEST_SETTER` can call `setPQRegistrationRequest`, and only once.
+Only `PQ_REGISTRATION_REQUEST_SETTER`, the Curated Module Committee, can call `setPQRegistrationRequest`, and only once. The call rejects the zero address. It does not check that the address has code or that it is the address in EIP-8483.
 
 ### Sending requests
 
@@ -245,15 +245,25 @@ event PQConsolidationRequested(
 );
 ```
 
+**PQ request gateway**
+
+```solidity
+event Shutdown();
+```
+
 **`WithdrawalVault`**
 
 ```solidity
 event PQRegistrationRequestAdded(bytes request);
 
 event PQConsolidationRequestAdded(bytes request);
+
+event PQRegistrationRequestSet(address pqRegistrationRequest);
 ```
 
-Both events are in the ABI of `WithdrawalVault`. `request` is the exact calldata sent to the registration contract. It starts with the BLS public key of the validator, or of the source of a fork-consolidation.
+`PQRegistrationRequestSet` is emitted once, when the setter sets the registration contract's address. In the other two events, `request` is the exact calldata sent to the registration contract. It starts with the BLS public key of the validator, or of the source of a fork-consolidation.
+
+The gateway and every adapter also emit `Paused(uint256 duration)` and `Resumed()`.
 
 ### Freeze before the migration fork
 
@@ -266,12 +276,12 @@ Only `WithdrawalVault` can send requests for the staking modules' validators, so
 | Role | Contract | Holder | Allows |
 |---|---|---|---|
 | `DEFAULT_ADMIN_ROLE` | Gateway and every adapter | Aragon Agent | Grant and revoke the other roles |
-| `PAUSE_ROLE` | Gateway and every adapter | Pauser committee | Pause the contract |
-| `RESUME_ROLE` | Gateway and every adapter | Pauser committee | Resume the contract |
-| `SHUTDOWN_ROLE` | Gateway | CircuitBreaker Committee | Call `shutdown` |
+| `PAUSE_ROLE` | Gateway and every adapter | Pauser committee (Curated Module Committee) | Pause the contract |
+| `RESUME_ROLE` | Gateway and every adapter | Pauser committee (Curated Module Committee) | Resume the contract |
+| `SHUTDOWN_ROLE` | Gateway | CircuitBreaker Committee (`0x8772E3a2D86B9347A2688f9bc1808A6d8917760C`) | Call `shutdown` |
 | `ADD_PQ_REGISTRATION_REQUEST_ROLE` | Gateway | Each PQ registration adapter | Call `addPQRegistrationRequests` |
 | `ADD_PQ_CONSOLIDATION_REQUEST_ROLE` | Gateway | The PQ consolidation adapter | Call `addPQConsolidationRequests` |
-| `REGISTER_PQ_CONSOLIDATION_ROLE` | PQ consolidation adapter | Set by the DAO | Call `registerPQConsolidations` |
+| `REGISTER_PQ_CONSOLIDATION_ROLE` | PQ consolidation adapter | Curated Module Committee | Call `registerPQConsolidations` |
 
 ### Off-chain components
 
@@ -305,7 +315,7 @@ The DAO controls every upgrade in this LIP.
 | PQ registration adapter | New contract, one for each staking module whose node operators register | Not upgradable, no proxy |
 | PQ consolidation adapter | New contract | Not upgradable, no proxy |
 | PQ request gateway | New contract | Not upgradable, no proxy |
-| `WithdrawalVault` | New implementation with the two entry points and the gateway address. A new `finalizeUpgrade_vN` function raises its contract version by one | `WithdrawalsManagerProxy`, existing |
+| `WithdrawalVault` | New implementation with the two entry points, the gateway address, and the setter of the registration contract's address. A new `finalizeUpgrade_v4` function raises its contract version from 3 to 4 | `WithdrawalsManagerProxy`, existing |
 
 The upgrades do not change any existing storage layout. `WithdrawalVault` gets two immutable values and one storage slot for the registration contract's address.
 
@@ -358,7 +368,7 @@ If the registrant is stolen, the node operator sets a new registrant and registe
 
 ### A holder of a gateway role
 
-A contract that holds `ADD_PQ_REGISTRATION_REQUEST_ROLE` can send a registration for any validator whose withdrawal address is `WithdrawalVault`, with any sweep threshold from 32 to 8192 ETH. A registration needs only a valid proof of possession for a leanXMSS key that the sender chooses. So the role controls the registration of every such validator with `0x01` or `0x02` withdrawal credentials. A contract that holds `ADD_PQ_CONSOLIDATION_REQUEST_ROLE` can send a fork-consolidation of any such validator into any other validator, including one whose withdrawal address is not `WithdrawalVault`. The gateway does not check the target, so only the PQ consolidation adapter limits the targets to deposited keys of its staking module. Neither role has a rate limit or is limited to one staking module. The DAO grants both roles, and only to the adapters.
+A contract that holds `ADD_PQ_REGISTRATION_REQUEST_ROLE` can send a registration for any validator whose withdrawal address is `WithdrawalVault`, with any sweep threshold from 32 to 8192 ETH. A registration needs only a valid proof of possession for a leanXMSS key that the sender chooses. So the role controls the registration of every such validator with `0x01` or `0x02` withdrawal credentials. A contract that holds `ADD_PQ_CONSOLIDATION_REQUEST_ROLE` can send a fork-consolidation of any such validator into any other validator, including one whose withdrawal address is not `WithdrawalVault`. The gateway does not check the target, so only the PQ consolidation adapter limits the targets to deposited keys of its staking module. Neither role has a rate limit or is limited to one staking module. At deployment, only the adapters get these roles. After that, only the DAO can grant or revoke them.
 
 A wrong request is public and changes neither signing authority nor stake before the migration fork. The DAO can revoke the role, and the pauser committee can pause the gateway. Neither removes a request that the consensus layer already holds: only a new request for the same validator replaces it.
 
@@ -368,11 +378,13 @@ A node operator cannot send a fork-consolidation. A PQ registration adapter reac
 
 A holder of `REGISTER_PQ_CONSOLIDATION_ROLE` can consolidate any deposited key of the adapter's staking module into any other deposited key of that staking module. Such a fork-consolidation replaces the validator's own registration. A wrong one makes the validator exit at the migration fork or moves its stake to another node operator's validator. A node operator can replace a fork-consolidation of its own validator by registering PQ material for it, if its staking module has a PQ registration adapter and neither that adapter nor the gateway is paused. The pauser committee can pause the PQ consolidation adapter alone.
 
-A fork-consolidation is applied only if its target is registered for itself at the migration fork and has not initiated an exit. The target fails this check when it initiates an exit, becomes the source of an EIP-7251 consolidation or gets a fork-consolidation of its own. Every validator consolidated into that target then exits at the migration fork as unregistered, unless, before the migration fork, the validator registers for itself again, the role holder consolidates it into another target, or the target, in the last case, registers for itself again. A fork-consolidation is also ignored if its source has not activated by the migration fork, is slashed or has initiated an exit, and the source then counts as unregistered ([consensus-specs, Izar, `process_consolidations`][izar-process-consolidations]). A fork-consolidation moves only as much of its source's balance as fits below the target's sweep threshold, which the migration fork takes from the target's own registration before it applies any fork-consolidation. The source exits at the migration fork in any case. The rest of its balance waits until the source becomes withdrawable, 16384 epochs (about 73 days) later ([consensus-specs, Izar, `initiate_legacy_validator_exits`][izar-legacy-exits]).
+A fork-consolidation is applied only if its target is registered for itself at the migration fork and has not initiated an exit. The target fails this check when it initiates an exit, becomes the source of an EIP-7251 consolidation or gets a fork-consolidation of its own. Every validator consolidated into that target then exits at the migration fork as unregistered, unless, before the migration fork, the validator registers for itself again, the role holder consolidates it into another target, or the target, in the last case, registers for itself again. A fork-consolidation is also ignored if its source has not activated by the migration fork, is slashed or has initiated an exit, and the source then counts as unregistered ([consensus-specs, Izar, `process_consolidations`][izar-process-consolidations]). A fork-consolidation moves only as much of its source's balance as fits below the target's sweep threshold, which the migration fork takes from the target's own registration before it applies any fork-consolidation. The source exits at the migration fork in any case. The rest of its balance waits until the source becomes withdrawable, `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` (2048 epochs, about 9 days) later ([consensus-specs, Izar, `initiate_legacy_validator_exits`][izar-legacy-exits]).
 
 ### The pauser committee
 
 The pauser committee holds `PAUSE_ROLE` directly, because the freeze needs an exact date and length and must be repeated if the registration stop or the migration fork is postponed. So it can pause the gateway and the adapters for any duration and more than once. A pause long before the planned [freeze](#freeze-before-the-migration-fork) stops all registrations, and every validator without one exits at the migration fork. The committee also holds `RESUME_ROLE`, so it can lift the pause, and a DAO vote can revoke both roles. `pauseUntil` reverts while a contract is paused, so to extend a pause the committee must first resume the contract. For emergencies, the CircuitBreaker Committee, a different multisig, can shut the gateway down. It calls the gateway directly, not through `CircuitBreaker` ([LIP-34][lip-34]).
+
+The Curated Module Committee is the pauser committee. It also holds `REGISTER_PQ_CONSOLIDATION_ROLE` and sets the registration contract's address. So one multisig can pause the PQ registration adapters and then send fork-consolidations that node operators cannot replace. If the committee is compromised shortly before the registration stop, it can move stake between node operators of its staking module or make validators exit at the migration fork. The CircuitBreaker Committee can stop further requests with a shutdown, but a shutdown does not undo requests already sent.
 
 ### Unchecked VRF data
 
@@ -390,6 +402,8 @@ A request is ignored, for example, when the consensus layer processes it before 
 
 **The registration contract changes after the DAO vote.** The DAO votes on this LIP before the registration contract is final, so the setter sets its address only once that contract is deployed and final. A redeployment before that, with the same interface and behaviour, changes nothing for the contracts in this LIP. If the new contract keeps the interface but handles a request differently, the requests that `WithdrawalVault` builds would have another effect, and no contract in this LIP can detect that. The CircuitBreaker Committee then shuts the gateway down. It can do so before the new contract is deployed and before the address is set, so that neither a mistake nor a compromise of the setter can connect the contracts in this LIP to it. After the shutdown, no registration and no fork-consolidation can be sent until a DAO vote installs contracts that match the new registration contract (see [Upgradability](#upgradability)).
 
+**The setter sets a wrong address.** The address cannot change once set, so only a DAO vote that upgrades `WithdrawalVault` can fix it. If the address has no code, every request reverts. If it has the code of another contract, a request can succeed without reaching the registration contract, and the events look the same. So before the call, the setter should check the address against the final version of [EIP-8483][eip-8483], and check that the code at that address is the final registration contract.
+
 ## Known Issues
 
 - **Validators without a registration.** How Lido handles validators whose node operators do not register is the subject of future LIPs. The [freeze before the migration fork](#freeze-before-the-migration-fork) settles the registrations themselves.
@@ -398,7 +412,7 @@ A request is ignored, for example, when the consensus layer processes it before 
 - **stVaults are out of scope.** A `StakingVault` is the withdrawal address of its validators, so it sends the request itself ([LIP-47][lip-47]).
 - **No notice to the node operator.** A node operator can miss an ignored request. It can also miss a registration that somebody else made.
 - **An owner address that cannot make calls.** If the reward address is a contract that cannot make arbitrary calls, and extended manager permissions are off, the node operator can neither register nor set a registrant.
-- **Deposits close to the migration fork.** An initial deposit still pending at the migration fork creates a validator that exits at once, and a top-up to a validator without a registration goes to a validator that exits. The sweep returns both after the validator becomes withdrawable ([consensus-specs, Izar, `process_legacy_deposits`][izar-legacy-deposits] and [`apply_pending_deposit`][izar-apply-deposit]). A deposit request that names a BLS public key and is processed after the migration fork, including one from the last payload before it, is ignored, and its amount is not credited ([consensus-specs, Izar, `process_deposit_request`][izar-deposit-request]). A validator can register only once the consensus layer has added it, so a validator added too late to register before the [freeze](#freeze-before-the-migration-fork) also exits at the migration fork. Lido will need a deposit cutoff before the freeze. It is out of scope of this LIP.
+- **Deposits close to the migration fork.** The migration fork refunds every deposit that is still pending. An initial deposit creates no validator, and a top-up does not reach its validator, even a registered one ([consensus-specs, Izar, `process_legacy_deposits`][izar-legacy-deposits]). A deposit sent through the current deposit contract and processed after the migration fork is refunded too ([consensus-specs, Izar, `apply_parent_execution_payload`][izar-parent-payload]). For Lido's deposits, the refund goes to `WithdrawalVault`. A validator can register only once the consensus layer has added it, so a validator added too late to register before the [freeze](#freeze-before-the-migration-fork) also exits at the migration fork. Lido will need a deposit cutoff before the freeze. It is out of scope of this LIP.
 - **Lido contracts do not hold the leanXMSS public keys.** A validator's leanXMSS public key replaces its BLS public key at the migration fork. From then on, an execution layer request names the leanXMSS public key, and the consensus layer ignores a request that names a BLS public key ([consensus-specs, Izar, `is_legacy_pubkey`][izar-legacy-pubkey]). So `WithdrawalVault` cannot send a withdrawal or EIP-7251 consolidation request for a validator by the BLS public key that its staking module stores. Triggerable exits ([LIP-30][lip-30]), `ConsolidationGateway` ([LIP-35][lip-35]) and top-ups will need each validator's leanXMSS public key. [LIP-49][lip-49] stores them in the staking modules.
 
 ## Links
@@ -406,14 +420,14 @@ A request is ignored, for example, when the consensus layer processes it before 
 **Normative.** An implementation of this LIP needs these documents.
 
 - [EIP-8483: Post-Quantum Material Registration][eip-8483] (Draft, at `f47b12ce`)
-- [consensus-specs, `specs/heze`][cs-heze] (unstable specification without a fork epoch, at `a2e9a122`)
+- [consensus-specs, `specs/heze`][cs-heze] (unstable specification without a fork epoch, at `fcc2faa4`)
 - [sys-asm: registration contracts][sys-asm-main] (at `6eedcea1`)
 - [LIP-30: Triggerable Withdrawals Framework][lip-30]
 - [LIP-33: Community Staking Module v3 and Curated Module v2][lip-33]
 
 **Informative.**
 
-- [consensus-specs, `specs/izar`][cs-izar] (migration fork, unstable specification without a fork epoch, at `a2e9a122`)
+- [consensus-specs, `specs/izar`][cs-izar] (migration fork, unstable specification without a fork epoch, at `fcc2faa4`)
 - [EIP-8561: Raise Maximum Effective Balance to 8192 ETH][eip-8561] (Draft, at `7dcb5d6f`)
 - [EIP-8588: Disable Post-Quantum Material Registration][eip-8588] (Draft, at `61e1cfdc`)
 - [LIP-35: Staking Router v3][lip-35]
@@ -438,16 +452,15 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 [eip-8483-system-call]: https://github.com/ethereum/EIPs/blob/f47b12ce76f518c65223aa782e7defa3f8bf5e9e/EIPS/eip-8483.md#system-call
 [eip-8561]: https://github.com/ethereum/EIPs/blob/7dcb5d6f9035d9b0316f1c62680096a52b712fac/EIPS/eip-8561.md
 [eip-8588]: https://github.com/ethereum/EIPs/blob/61e1cfdca08dbe8e153f0faa9e1955c13dd15be9/EIPS/eip-8588.md
-[cs-heze]: https://github.com/ethereum/consensus-specs/tree/a2e9a12251796d8574ed1fbd95be02409147cbd0/specs/heze
-[cs-validator-request]: https://github.com/ethereum/consensus-specs/blob/a2e9a12251796d8574ed1fbd95be02409147cbd0/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request
-[cs-izar]: https://github.com/ethereum/consensus-specs/tree/a2e9a12251796d8574ed1fbd95be02409147cbd0/specs/izar
-[izar-upgrade-validators]: https://github.com/ethereum/consensus-specs/blob/a2e9a12251796d8574ed1fbd95be02409147cbd0/specs/izar/fork.md#new-upgrade_validators_to_izar
-[izar-process-consolidations]: https://github.com/ethereum/consensus-specs/blob/a2e9a12251796d8574ed1fbd95be02409147cbd0/specs/izar/fork.md#new-process_consolidations
-[izar-legacy-exits]: https://github.com/ethereum/consensus-specs/blob/a2e9a12251796d8574ed1fbd95be02409147cbd0/specs/izar/fork.md#new-initiate_legacy_validator_exits
-[izar-legacy-deposits]: https://github.com/ethereum/consensus-specs/blob/a2e9a12251796d8574ed1fbd95be02409147cbd0/specs/izar/fork.md#new-process_legacy_deposits
-[izar-legacy-pubkey]: https://github.com/ethereum/consensus-specs/blob/a2e9a12251796d8574ed1fbd95be02409147cbd0/specs/izar/beacon-chain.md#new-is_legacy_pubkey
-[izar-apply-deposit]: https://github.com/ethereum/consensus-specs/blob/a2e9a12251796d8574ed1fbd95be02409147cbd0/specs/izar/beacon-chain.md#modified-apply_pending_deposit
-[izar-deposit-request]: https://github.com/ethereum/consensus-specs/blob/a2e9a12251796d8574ed1fbd95be02409147cbd0/specs/izar/beacon-chain.md#modified-process_deposit_request
+[cs-heze]: https://github.com/ethereum/consensus-specs/tree/fcc2faa420e03a279afd49b439e8cc03d510c324/specs/heze
+[cs-validator-request]: https://github.com/ethereum/consensus-specs/blob/fcc2faa420e03a279afd49b439e8cc03d510c324/specs/heze/beacon-chain.md#new-process_validator_pq_registration_request
+[cs-izar]: https://github.com/ethereum/consensus-specs/tree/fcc2faa420e03a279afd49b439e8cc03d510c324/specs/izar
+[izar-upgrade-validators]: https://github.com/ethereum/consensus-specs/blob/fcc2faa420e03a279afd49b439e8cc03d510c324/specs/izar/fork.md#new-upgrade_validators_to_izar
+[izar-process-consolidations]: https://github.com/ethereum/consensus-specs/blob/fcc2faa420e03a279afd49b439e8cc03d510c324/specs/izar/fork.md#new-process_consolidations
+[izar-legacy-exits]: https://github.com/ethereum/consensus-specs/blob/fcc2faa420e03a279afd49b439e8cc03d510c324/specs/izar/fork.md#new-initiate_legacy_validator_exits
+[izar-legacy-deposits]: https://github.com/ethereum/consensus-specs/blob/fcc2faa420e03a279afd49b439e8cc03d510c324/specs/izar/fork.md#new-process_legacy_deposits
+[izar-legacy-pubkey]: https://github.com/ethereum/consensus-specs/blob/fcc2faa420e03a279afd49b439e8cc03d510c324/specs/izar/beacon-chain.md#new-is_legacy_pubkey
+[izar-parent-payload]: https://github.com/ethereum/consensus-specs/blob/fcc2faa420e03a279afd49b439e8cc03d510c324/specs/izar/beacon-chain.md#modified-apply_parent_execution_payload
 [sys-asm-main]: https://github.com/ethereum/sys-asm/blob/6eedcea154707b6e8405cd4eb0863e3fe9f7f1ba/src/pq_validator_registrations/main.eas
 
 [lip-30]: ./lip-30.md
