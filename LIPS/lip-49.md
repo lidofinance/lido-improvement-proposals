@@ -245,6 +245,18 @@ The same upgrade must also upgrade the contracts that read keys from the staking
 
 The details of these upgrades are the subject of other LIPs.
 
+### Unused BLS public keys
+
+An unused key is uploaded to a staking module before migration fork but not deposited. At the core upgrade, no staking module may hold an unused BLS public key. Lido cannot deposit such a key after the migration fork, and it would block the seed deposits of its staking module until it is removed ([LIP-50][lip-50]).
+
+| Staking module | State in January 2027 | Before the migration fork |
+|---|---|---|
+| CSM `0x01` | Paused, with no unused keys | Nothing to do while it stays paused |
+| CSM `0x02` | Paused, with unused keys | A DAO vote raises the limit of its top-up queue, and Lido then deposits these keys. After that, nothing to do while it stays paused |
+| Curated Module v2 | Accepts new keys | Lido contributors ask the node operators not to upload new keys. If that is not enough, its committee pauses it through `CircuitBreaker` ([LIP-34][lip-34]) |
+
+A pause of a staking module stops uploads, while deposits and the removal of unused keys continue. Each pause must last until the core upgrade. A pause through `CircuitBreaker` is temporary, so it must not start too early.
+
 ### Roles
 
 | Contract | Role | Holder | Allows |
