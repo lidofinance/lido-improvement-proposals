@@ -32,7 +32,7 @@ In the current specification of the migration fork (Izar), a validator's leanXMS
 - A validator whose own registration is finalized in time gets the leanXMSS public key from that registration.
 - A validator without a registration gets a key derived from its BLS public key, and exits.
 
-An execution layer request names a validator by a 48-byte field. After the migration fork, the field holds 8 zero bytes followed by the leanXMSS public key, and the consensus layer ignores a request that names a BLS public key ([consensus-specs, Izar, `is_legacy_pubkey`][izar-legacy-pubkey]). A deposit that names a BLS public key is ignored, and its amount is not credited ([consensus-specs, Izar, `process_deposit_request`][izar-deposit-request]).
+An execution layer request names a validator by a 48-byte field. After the migration fork, the field holds 8 zero bytes followed by the leanXMSS public key, and the consensus layer ignores a request that names a BLS public key ([consensus-specs, Izar, `is_legacy_pubkey`][izar-legacy-pubkey]). A deposit sent through the current deposit contract is credited to no validator, and the consensus layer refunds it to its withdrawal address ([consensus-specs, Izar, `apply_parent_execution_payload`][izar-parent-payload]).
 
 So after the migration fork, several parts of Lido need each validator's leanXMSS public key:
 
@@ -51,7 +51,7 @@ The registration contract does not tell the sender whether the consensus layer a
 After the migration fork, a prover proves the leanXMSS public key of every deposited key whose validator registered:
 
 1. In a state before the migration fork, the validator at index `i` holds the BLS public key that the staking module stores for the key.
-2. In a state after the migration fork, the validator at index `i` holds leanXMSS public key `K`, and `K` is not the derived key of that BLS public key.
+2. In a state after the migration fork, the validator at index `i` holds leanXMSS public key `K`, and its version is `PQ_VALIDATOR_VERSION`. The migration fork gives this version only to a validator with its own registration ([consensus-specs, Izar, `upgrade_validators_to_izar`][izar-upgrade-validators]).
 
 The migration fork keeps every validator at its index, an index never passes to another validator, and a validator's BLS public key never changes before the fork. So the index links the two records, and `K` is the key's leanXMSS public key. The staking module stores `K` and its VRF root in place of the BLS public key. The key is then migrated.
 
@@ -62,8 +62,7 @@ From its upgrade on, a staking module returns a leanXMSS public key for every ke
 This LIP uses these terms:
 
 - **leanXMSS public key.** The 40-byte public key that replaces a validator's BLS public key at the migration fork.
-- **Derived key.** The leanXMSS public key that the migration fork derives from the BLS public key of a validator without a registration: `keccak256(BLS public key ‖ 0x00)`, padded with 8 zero bytes to 40 bytes ([consensus-specs, Izar, `compute_legacy_xmss_pubkey`][izar-legacy-xmss-pubkey]).
-- **Derived VRF root.** The VRF root that the migration fork derives the same way, with the domain `0x01` ([consensus-specs, Izar, `compute_legacy_vrf_root`][izar-legacy-vrf-root]).
+- **Derived key.** The leanXMSS public key that the migration fork derives from the BLS public key of a validator without a registration: the first 40 bytes of the BLS public key ([consensus-specs, Izar, `compute_legacy_xmss_pubkey`][izar-legacy-xmss-pubkey]).
 - **Migrated key.** A deposited key whose registered leanXMSS public key is proven and stored in its staking module.
 - **Migration fork.** The fork that moves validator signatures from BLS to post-quantum signatures, Izar in the consensus specifications.
 
@@ -113,7 +112,7 @@ For each key, the verifier first reads the key from `getBLSKeys`. If it is 48 ze
 - The staking module returns from `getBLSKeys`, for the node operator ID and the key index, the BLS public key in the record before the fork.
 - The validator's withdrawal credentials before the fork hold the address of `WithdrawalVault`.
 - The record after the fork is the validator at the same index, and its execution address is `WithdrawalVault`.
-- The public key of the record after the fork is not the derived key of the BLS public key in the record before the fork. A validator with its derived key has nothing to prove.
+- The version of the record after the fork is `PQ_VALIDATOR_VERSION`, 3 ([consensus-specs, Izar, "Validator versions"][izar-validator-versions]). A validator without a registration has a lower version and nothing to prove.
 
 The verifier then calls `setLeanXMSSKey` on the staking module with the public key and VRF root of the record after the fork. A front-run proof of one key of a batch then costs the batch only that key's gas.
 
@@ -150,7 +149,7 @@ function getSigningKeys(uint256 nodeOperatorId, uint256 startIndex, uint256 keys
     external view returns (bytes memory keys);
 
 /// @return roots VRF roots, 40 bytes each, in key order. The stored root for a migrated key,
-///         the derived VRF root of the stored BLS public key otherwise.
+///         40 zero bytes otherwise, as the migration fork sets for a validator without a registration.
 function getVRFRoots(uint256 nodeOperatorId, uint256 startIndex, uint256 keysCount)
     external view returns (bytes memory roots);
 
@@ -188,17 +187,19 @@ How each consumer handles these side effects is the subject of future LIPs.
 
 Until every registered key is proven, the Lido oracles find Lido validators through an index map. It maps each Lido validator's BLS public key to its validator index. The map ships with the oracle release for the migration fork. It is built from a state before the fork that holds every Lido validator, such as a state after the last deposit before the fork. Anyone can build the map again from such a state and check the release.
 
-For each key, an oracle reads the key from the staking module and finds the validator that holds it in the beacon state. If no validator holds it, the validator registered and its key is not proven yet. The oracle then finds the validator by the index that the map gives for its BLS public key from `getBLSKeys`.
+Until the core upgrade, the staking modules return BLS public keys from `getSigningKeys`, and the oracles find every validator through the map.
+
+After the upgrade, for each key, an oracle reads the key from the staking module and finds the validator that holds it in the beacon state. If no validator holds it, the validator registered and its key is not proven yet. The oracle then finds the validator by the index that the map gives for its BLS public key from `getBLSKeys`.
 
 Once the beacon state holds the key that the staking modules return for every key deposited before the migration fork, an oracle release drops the map, and the oracles use on-chain data only.
 
 ### Prover
 
-The existing prover tool gets one new proof type. After the migration fork, it calls `processKeysProof` for every deposited key that is not migrated and whose validator holds a registered key, in batches by staking module.
+The existing prover tool gets one new proof type. After the core upgrade, it calls `processKeysProof` for every deposited key that is not migrated and whose validator holds a registered key, in batches by staking module.
 
 ### Deployment
 
-Once the fork epoch of the migration fork is set, a deployer deploys a verifier for each staking module, with `MIGRATION_FORK_SLOT` at its first slot. The core upgrade, a DAO vote that goes live before the migration fork, upgrades the staking modules, and each staking module grants `LEANXMSS_VERIFIER_ROLE` to its verifier. The vote registers each verifier in `CircuitBreaker` ([LIP-34][lip-34]) with the committee of its staking module, as for the `Verifier` of that staking module ([LIP-33][lip-33]). Proofs start after the migration fork.
+Once the fork epoch of the migration fork is set, a deployer deploys a verifier for each staking module, with `MIGRATION_FORK_SLOT` at its first slot. The core upgrade, a DAO vote that goes live after the migration fork, upgrades the staking modules, and each staking module grants `LEANXMSS_VERIFIER_ROLE` to its verifier. The vote registers each verifier in `CircuitBreaker` ([LIP-34][lip-34]) with the committee of its staking module, as for the `Verifier` of that staking module ([LIP-33][lip-33]). Proofs start after the upgrade.
 
 The same upgrade must also upgrade the contracts that read keys from the staking modules:
 
@@ -224,7 +225,7 @@ The details of these upgrades are the subject of other LIPs.
 | `LeanXMSSKeysVerifier` | New contract | Not upgradable, no proxy |
 | Staking modules on `BaseModule` | New functions, event and role. `getSigningKeys` returns leanXMSS public keys. `getSigningKeysWithSignatures` is removed. | Their existing proxies, by a DAO vote |
 
-A fork that changes the beacon state containers takes a new verifier, which serves the layout before the migration fork, and both layouts around that fork's slot, as the staking modules did for Gloas. The DAO grants `LEANXMSS_VERIFIER_ROLE` to the new verifier and revokes it from the old one. The stored keys stay in the staking modules.
+A fork that changes the beacon state containers or the version of existing validators takes a new verifier, which serves the layout before the migration fork, and both layouts around that fork's slot, as the staking modules did for Gloas. The DAO grants `LEANXMSS_VERIFIER_ROLE` to the new verifier and revokes it from the old one. The stored keys stay in the staking modules.
 
 ## Rationale
 
@@ -234,13 +235,15 @@ A fork that changes the beacon state containers takes a new verifier, which serv
 
 **Why the staking modules return derived keys.** `getSigningKeys` returns one 40-byte format for every key, the format of LIP-50. A derived key is already the right key of a validator without a registration.
 
-**Why only registered keys are proven.** A validator without a registration already has the key that the staking module returns, and exits at the migration fork. Its BLS public key gives both its derived key and its derived VRF root. A proof would add nothing that the staking module does not already know.
+**Why only registered keys are proven.** A validator without a registration already has the key that the staking module returns, and exits at the migration fork. Its BLS public key gives its derived key, and its VRF root is zero. A proof would add nothing that the staking module does not already know.
+
+**Why the verifier checks the version.** The version is part of the proven record and shows directly that the validator registered. So the verifier does not derive keys, and does not depend on how the migration fork derives them.
 
 **Why `getBLSKeys`.** The verifier matches the BLS public key of the record before the fork to the stored one directly, and 48 zero bytes show that a key is migrated.
 
 **Why `B + 3` marks a leanXMSS public key.** A stored BLS public key keeps its deposit signature in `B + 2` to `B + 4`, and a valid signature is never zero there. The layout of LIP-50 leaves `B + 3` and `B + 4` empty. So the staking module tells the two layouts apart with no extra storage, and the zeroed slots refund gas. A BLS public key with a zero signature in `B + 3` would read as a leanXMSS public key, but no validator could have been created with such a signature.
 
-**Why consumers use derived keys during the migration.** A wrong EL-initiated request is ignored and costs only its fee, so the consumers need no on-chain check of migration. Top-ups are the exception: a top-up with a wrong key can lose its ETH, so the staking module refuses one for a key that is not migrated.
+**Why consumers use derived keys during the migration.** A wrong EL-initiated request is ignored and costs only its fee, so the consumers need no on-chain check of migration. Top-ups are the exception: the staking module refuses one for a key that is not migrated. The deposit contract of [LIP-50][lip-50] also rejects a key that names no validator, so no ETH is lost. But the check in the staking module does not depend on that contract, and it also stops top-ups of validators without a registration, which exit at the migration fork.
 
 **Why the oracles keep a map.** Proofs take time after the fork, while the oracles report from the first frame after it. The map lets them find every Lido validator from the start, without waiting for proofs. The map ships with the oracle release, so no oracle member needs a state from before the fork after it.
 
@@ -255,7 +258,8 @@ The stored keys are correct only if these assumptions hold:
 - Only a contract that checks proofs as this LIP describes holds `LEANXMSS_VERIFIER_ROLE`.
 - `historical_summaries` of a state after the migration fork commits to the states before it.
 - No fork moves a validator to another index, and only the migration fork changes a validator's public key.
-- The migration fork derives keys and VRF roots with keccak256, as the staking modules compute them.
+- The migration fork gives `PQ_VALIDATOR_VERSION` only to validators with their own registration.
+- The migration fork gives a validator without a registration the first 40 bytes of its BLS public key as its key, and a zero VRF root, as the staking modules return them.
 - A deposited key never moves to another key index in its staking module, and a staking module ID always points to the same module address.
 - No two deposited keys have the same BLS public key.
 - Every validator of a deposited key is in the beacon state before the migration fork. Lido stops new validator deposits early enough for this.
@@ -268,7 +272,7 @@ A caller can only store a key that the beacon state holds, and a stored key neve
 
 **The prover is late after the migration fork.** Registered validators whose keys are not migrated wait longer for their requests and top-ups ([Consumers](#consumers)). Anyone can send the missing proofs.
 
-**A deposit goes through the old deposit contract after the migration fork.** The execution layer no longer turns its deposits into requests ([EIPs PR #12968][eip-8394-pr]), so the ETH stays locked in the old contract, whatever key the deposit names. The core upgrade moves every deposit path of Lido to the deposit contract of [LIP-50][lip-50].
+**A deposit goes through the old deposit contract after the migration fork.** The consensus layer refunds it to the withdrawal address, `WithdrawalVault` for Lido, whatever key the deposit names ([consensus-specs, Izar, `apply_parent_execution_payload`][izar-parent-payload]). This works only while the execution layer turns the deposits of the old contract into requests. Once it stops, the ETH stays locked in the old contract. The core upgrade moves every deposit path of Lido to the deposit contract of [LIP-50][lip-50].
 
 **The oracle release ships a wrong index map.** All oracle members use the same map, so they reach consensus on reports that miss or misplace the validators of unproven registered keys. The map can be checked against any state before the migration fork, and proofs make it unneeded key by key.
 
@@ -279,8 +283,8 @@ A caller can only store a key that the beacon state holds, and a stored key neve
 - **Dependencies on LIP-50.** New keys and deposits after the migration fork are the subject of [LIP-50][lip-50]. This LIP needs three things from it:
   - new keys keep slots `B + 3` and `B + 4` zero;
   - Lido deposits and tops up only through its deposit contract ([Failure Modes](#failure-modes));
-  - that contract, [EIP-8394][eip-8394] with the preregistration extension of [EIPs PR #12968][eip-8394-pr], rejects a key that is already used. No Lido contract maps a leanXMSS public key back to a Lido key, so this replaces the duplicate check.
-- **The format of `getSigningKeys` changes at the upgrade.** Off-chain tools that read keys must handle 40-byte keys from then on. Between the upgrade and the migration fork, the returned keys name no validator, since the consensus layer still expects BLS public keys. The core upgrade goes live hours before the fork, so this window is short.
+  - that contract, [EIP-8394][eip-8394], rejects a key that is already used. No Lido contract maps a leanXMSS public key back to a Lido key, so this replaces the duplicate check.
+- **The format of `getSigningKeys` changes at the upgrade.** Off-chain tools that read keys must handle 40-byte keys from then on. Between the migration fork and the upgrade, the staking modules still return BLS public keys, which name no validator. In this window, Lido cannot exit or consolidate validators ([LIP-46][lip-46]).
 - **Staking modules without `BaseModule`.** The verifier reads keys only through `BaseModule`. Validators of other staking modules are expected to exit or be consolidated before the migration fork.
 - **Key rotation.** A proven key stays valid only while a validator cannot change its key. If a later fork adds key rotation, the staking modules need a way to update a proven key.
 - **stVaults are out of scope.** A `StakingVault` is the withdrawal address of its validators ([LIP-47][lip-47]).
@@ -289,15 +293,14 @@ A caller can only store a key that the beacon state holds, and a stored key neve
 
 **Normative.** An implementation of this LIP needs these documents.
 
-- [consensus-specs, `specs/heze`][cs-heze] (unstable specification without a fork epoch, at `127fed65`)
-- [consensus-specs, `specs/izar`][cs-izar] (migration fork, unstable specification without a fork epoch, at `127fed65`)
+- [consensus-specs, `specs/heze`][cs-heze] (unstable specification without a fork epoch, at `96c24f0b`)
+- [consensus-specs, `specs/izar`][cs-izar] (migration fork, unstable specification without a fork epoch, at `96c24f0b`)
 - [EIP-4788: Beacon block root in the EVM][eip-4788]
 - [LIP-33: Community Staking Module v3 and Curated Module v2][lip-33]
 
 **Informative.**
 
-- [EIP-8394: Post-quantum-ready deposit contract][eip-8394] (draft, at `98ec91fb`)
-- [EIPs PR #12968: Prevent Validator Deposit Front-Running][eip-8394-pr] (open, at `d5a394b6`)
+- [EIP-8394: Post-Quantum Deposit System Contract][eip-8394] (draft, at `861b5dd7`)
 - [EIP-8588: Disable Post-Quantum Material Registration][eip-8588] (draft, at `61e1cfdc`)
 - [LIP-30: Triggerable Withdrawals Framework][lip-30]
 - [LIP-34: CircuitBreaker — Programmable panic layer][lip-34]
@@ -316,16 +319,15 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 <!-- Pinned versions of the sources. A new version of a source changes only the hashes in this block and in Links. -->
 
 [eip-4788]: https://eips.ethereum.org/EIPS/eip-4788
-[eip-8394]: https://github.com/ethereum/EIPs/blob/98ec91fba9f2cd5226293c20b9a08dfb13d701b1/EIPS/eip-8394.md
-[eip-8394-pr]: https://github.com/ethereum/EIPs/blob/d5a394b68763d97ac45eae32bcf81aede9b47e90/EIPS/eip-8394.md
+[eip-8394]: https://github.com/ethereum/EIPs/blob/861b5dd7720095df8d9c6aa527ff1a2f1fe8ebe7/EIPS/eip-8394.md
 [eip-8588]: https://github.com/ethereum/EIPs/blob/61e1cfdca08dbe8e153f0faa9e1955c13dd15be9/EIPS/eip-8588.md
-[cs-heze]: https://github.com/ethereum/consensus-specs/tree/127fed65c87db1f03456b73d93f0681a3f8783ca/specs/heze
-[cs-izar]: https://github.com/ethereum/consensus-specs/tree/127fed65c87db1f03456b73d93f0681a3f8783ca/specs/izar
-[izar-upgrade-validators]: https://github.com/ethereum/consensus-specs/blob/127fed65c87db1f03456b73d93f0681a3f8783ca/specs/izar/fork.md#new-upgrade_validators_to_izar
-[izar-legacy-pubkey]: https://github.com/ethereum/consensus-specs/blob/127fed65c87db1f03456b73d93f0681a3f8783ca/specs/izar/beacon-chain.md#new-is_legacy_pubkey
-[izar-legacy-xmss-pubkey]: https://github.com/ethereum/consensus-specs/blob/127fed65c87db1f03456b73d93f0681a3f8783ca/specs/izar/beacon-chain.md#new-compute_legacy_xmss_pubkey
-[izar-legacy-vrf-root]: https://github.com/ethereum/consensus-specs/blob/127fed65c87db1f03456b73d93f0681a3f8783ca/specs/izar/beacon-chain.md#new-compute_legacy_vrf_root
-[izar-deposit-request]: https://github.com/ethereum/consensus-specs/blob/127fed65c87db1f03456b73d93f0681a3f8783ca/specs/izar/beacon-chain.md#modified-process_deposit_request
+[cs-heze]: https://github.com/ethereum/consensus-specs/tree/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/heze
+[cs-izar]: https://github.com/ethereum/consensus-specs/tree/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/izar
+[izar-upgrade-validators]: https://github.com/ethereum/consensus-specs/blob/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/izar/fork.md#new-upgrade_validators_to_izar
+[izar-validator-versions]: https://github.com/ethereum/consensus-specs/blob/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/izar/beacon-chain.md#validator-versions
+[izar-legacy-pubkey]: https://github.com/ethereum/consensus-specs/blob/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/izar/beacon-chain.md#new-is_legacy_pubkey
+[izar-legacy-xmss-pubkey]: https://github.com/ethereum/consensus-specs/blob/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/izar/beacon-chain.md#new-compute_legacy_xmss_pubkey
+[izar-parent-payload]: https://github.com/ethereum/consensus-specs/blob/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/izar/beacon-chain.md#modified-apply_parent_execution_payload
 [sm-verifier]: https://github.com/lidofinance/staking-modules/blob/dabbc41173d724c892df5c944161bbaf3d4c349c/src/Verifier.sol
 
 [lip-30]: ./lip-30.md

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 436" width="1000" height="436" role="img" aria-labelledby="t d" font-family="Arial, Helvetica, sans-serif">
 <title id="t">How a key getter chooses what to return</title>
-<desc id="d">The getter reads slot B + 3 of the key. If it is not zero, the slots hold a BLS public key: getSigningKeys and getVRFRoots return values derived from it, and getBLSKeys returns it. If it is zero, the slots hold the proven leanXMSS public key and VRF root, which are returned as stored, and getBLSKeys returns 48 zero bytes.</desc>
+<desc id="d">The getter reads slot B + 3 of the key. If it is not zero, the slots hold a BLS public key: getSigningKeys returns the key derived from it, getVRFRoots returns 40 zero bytes, and getBLSKeys returns it. If it is zero, the slots hold the proven leanXMSS public key and VRF root, which are returned as stored, and getBLSKeys returns 48 zero bytes.</desc>
 <rect width="1000" height="436" fill="#FFFFFF"/>
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8A94A3"/></marker></defs>
 <rect x="390" y="16" width="220" height="44" rx="4" fill="#FFFFFF" stroke="#A9B1BD"/>
@@ -31,12 +31,12 @@
 <path d="M142 250L170 250" fill="none" stroke="#8A94A3" stroke-width="1.5" marker-end="url(#a)"/>
 <rect x="176" y="220" width="312" height="58" rx="4" fill="#FCE4B4" stroke="#C08A1E"/>
 <text x="332.0" y="245" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">Derived key</text>
-<text x="332.0" y="264" font-size="12.5" fill="#1B2430" text-anchor="middle">keccak256(BLS key ‖ 0x00) ‖ 8 zero bytes</text>
+<text x="332.0" y="264" font-size="12.5" fill="#1B2430" text-anchor="middle">first 40 bytes of the BLS key</text>
 <text x="24" y="324" font-size="13" fill="#1B2430" text-anchor="start" font-family="Menlo, Consolas, monospace">getVRFRoots</text>
 <path d="M142 320L170 320" fill="none" stroke="#8A94A3" stroke-width="1.5" marker-end="url(#a)"/>
 <rect x="176" y="290" width="312" height="58" rx="4" fill="#FCE4B4" stroke="#C08A1E"/>
-<text x="332.0" y="315" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">Derived VRF root</text>
-<text x="332.0" y="334" font-size="12.5" fill="#1B2430" text-anchor="middle">keccak256(BLS key ‖ 0x01) ‖ 8 zero bytes</text>
+<text x="332.0" y="315" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">40 zero bytes</text>
+<text x="332.0" y="334" font-size="12.5" fill="#1B2430" text-anchor="middle">no registered VRF root</text>
 <text x="24" y="394" font-size="13" fill="#1B2430" text-anchor="start" font-family="Menlo, Consolas, monospace">getBLSKeys</text>
 <path d="M142 390L170 390" fill="none" stroke="#8A94A3" stroke-width="1.5" marker-end="url(#a)"/>
 <rect x="176" y="360" width="312" height="58" rx="4" fill="#DCE1E9" stroke="#7C8797"/>
