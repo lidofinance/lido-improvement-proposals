@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 436" width="1000" height="436" role="img" aria-labelledby="t d" font-family="Arial, Helvetica, sans-serif">
 <title id="t">How a key getter chooses what to return</title>
-<desc id="d">The getter reads slot B + 3 of the key. If it is not zero, the slots hold a BLS public key: getSigningKeys returns the key derived from it, getVRFRoots returns 40 zero bytes, and getBLSKeys returns it. If it is zero, the slots hold the proven leanXMSS public key and VRF root, which are returned as stored, and getBLSKeys returns 48 zero bytes.</desc>
+<desc id="d">The getter reads slot B + 3 of the key. If it is not zero, the slots hold a BLS public key: getSigningKeys returns the key derived from it, getVRFRoots returns 40 zero bytes, and getBLSKeys returns it. If it is zero, the slots hold a leanXMSS public key and VRF root, which are returned as stored, and getBLSKeys returns 48 zero bytes.</desc>
 <rect width="1000" height="436" fill="#FFFFFF"/>
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8A94A3"/></marker></defs>
 <rect x="390" y="16" width="220" height="44" rx="4" fill="#FFFFFF" stroke="#A9B1BD"/>
@@ -45,7 +45,7 @@
 <path d="M610 38L744.0 38" fill="none" stroke="#8A94A3" stroke-width="1.5"/>
 <path d="M744.0 38L744.0 84" fill="none" stroke="#8A94A3" stroke-width="1.5" marker-end="url(#a)"/>
 <text x="754.0" y="66" font-size="14" fill="#1B2430" text-anchor="start" font-weight="700">Yes</text>
-<text x="744.0" y="106" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">Migrated: the slots hold the proven leanXMSS key</text>
+<text x="744.0" y="106" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">Migrated or new: the slots hold a leanXMSS key</text>
 <text x="558.4" y="132" font-size="11.5" fill="#55606E" text-anchor="middle">B</text>
 <text x="651.1999999999999" y="132" font-size="11.5" fill="#55606E" text-anchor="middle">B + 1</text>
 <text x="744.0" y="132" font-size="11.5" fill="#55606E" text-anchor="middle">B + 2</text>
@@ -67,16 +67,16 @@
 <text x="512" y="254" font-size="13" fill="#1B2430" text-anchor="start" font-family="Menlo, Consolas, monospace">getSigningKeys</text>
 <path d="M630 250L658 250" fill="none" stroke="#8A94A3" stroke-width="1.5" marker-end="url(#a)"/>
 <rect x="664" y="220" width="312" height="58" rx="4" fill="#BFE0F7" stroke="#2B7BB0"/>
-<text x="820.0" y="245" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">Registered key</text>
+<text x="820.0" y="245" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">leanXMSS key</text>
 <text x="820.0" y="264" font-size="12.5" fill="#1B2430" text-anchor="middle">as stored</text>
 <text x="512" y="324" font-size="13" fill="#1B2430" text-anchor="start" font-family="Menlo, Consolas, monospace">getVRFRoots</text>
 <path d="M630 320L658 320" fill="none" stroke="#8A94A3" stroke-width="1.5" marker-end="url(#a)"/>
 <rect x="664" y="290" width="312" height="58" rx="4" fill="#BFE0F7" stroke="#2B7BB0"/>
-<text x="820.0" y="315" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">Registered VRF root</text>
+<text x="820.0" y="315" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">VRF root</text>
 <text x="820.0" y="334" font-size="12.5" fill="#1B2430" text-anchor="middle">as stored</text>
 <text x="512" y="394" font-size="13" fill="#1B2430" text-anchor="start" font-family="Menlo, Consolas, monospace">getBLSKeys</text>
 <path d="M630 390L658 390" fill="none" stroke="#8A94A3" stroke-width="1.5" marker-end="url(#a)"/>
 <rect x="664" y="360" width="312" height="58" rx="4" fill="#FFFFFF" stroke="#A9B1BD"/>
 <text x="820.0" y="385" font-size="14" fill="#1B2430" text-anchor="middle" font-weight="700">48 zero bytes</text>
-<text x="820.0" y="404" font-size="12.5" fill="#1B2430" text-anchor="middle">the BLS key is no longer stored</text>
+<text x="820.0" y="404" font-size="12.5" fill="#1B2430" text-anchor="middle">no BLS key is stored</text>
 </svg>
