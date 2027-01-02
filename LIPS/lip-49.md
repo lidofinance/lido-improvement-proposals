@@ -53,7 +53,7 @@ After the migration fork, a prover proves the leanXMSS public key of every depos
 1. In a state before the migration fork, the validator at index `i` holds the BLS public key that the staking module stores for the key. The first 40 bytes of the two keys are compared, which is enough to identify the key ([Rationale](#rationale)).
 2. In a state after the migration fork, the validator at index `i` holds leanXMSS public key `K`, and its version is `PQ_VALIDATOR_VERSION`. The migration fork gives this version only to a validator with its own registration ([consensus-specs, Izar, `upgrade_validators_to_izar`][izar-upgrade-validators]).
 
-The migration fork keeps every validator at its index, an index never passes to another validator, and a validator's BLS public key never changes before the fork. So the index links the two records, and `K` is the key's leanXMSS public key. The staking module stores `K` and its VRF root in place of the BLS public key. The key is then migrated.
+The migration fork keeps every validator at its index, an index never passes to another validator, and a validator's BLS public key never changes before the fork. So the index links the two records, and `K` is the key's leanXMSS public key. The staking module stores `K`, its VRF root and the validator version in place of the BLS public key. The key is then migrated.
 
 After the migration fork, nothing changes a validator's public key. So a key is proven once, and the proof stays valid.
 
@@ -115,7 +115,7 @@ For each key, the verifier first reads the key from `getSigningKeys` by the node
 - The record after the fork is the validator at the same index, and its execution address is `WithdrawalVault`.
 - The version of the record after the fork is `PQ_VALIDATOR_VERSION`, 3 ([consensus-specs, Izar, "Validator versions"][izar-validator-versions]). A validator without a registration has a lower version.
 
-The verifier then calls `setLeanXMSSKey` on the staking module with the public key and VRF root of the record after the fork. A front-run proof of one key of a batch then costs the batch only that key's gas.
+The verifier then calls `setLeanXMSSKey` on the staking module with the public key, VRF root and version of the record after the fork. A front-run proof of one key of a batch then costs the batch only that key's gas.
 
 `processKeysProof` is permissionless ([Permissionless proofs](#permissionless-proofs)).
 
@@ -128,7 +128,7 @@ The verifier then calls `setLeanXMSSKey` on the staking module with the public k
 | Key | Slots `B` to `B + 2` | Slots `B + 3` and `B + 4` |
 |---|---|---|
 | Not migrated | The BLS public key and the start of its deposit signature, as now | The rest of the deposit signature |
-| Migrated or new | The leanXMSS public key and the VRF root | Zero |
+| Migrated or new | The leanXMSS public key, the VRF root and the validator version | Zero |
 
 A migrated key and a new key have the same layout. Each row shows one 32-byte slot, with the most significant byte on the left:
 
@@ -136,7 +136,7 @@ A migrated key and a new key have the same layout. Each row shows one 32-byte sl
 block-beta
     columns 5
     b["Slot B"]       keyHead["leanXMSS public key<br/>First 32 bytes"]:4
-    b1["B + 1"]  keyTail["Public key<br/>Last 8 bytes"] vrfHead["VRF root<br/>First 8 bytes"] zero1["Zero<br/>16 bytes"]:2
+    b1["B + 1"]  keyTail["Public key<br/>Last 8 bytes"] vrfHead["VRF root<br/>First 8 bytes"] zero1["Zero<br/>15 bytes"] version["Version<br/>1 byte"]
     b2["B + 2"]  vrfTail["VRF root<br/>Last 32 bytes"]:4
     b3["B + 3"]  zero3["Zero"]:4
     b4["B + 4"]  zero4["Zero"]:4
@@ -144,36 +144,42 @@ block-beta
     classDef slotLabel fill:none,stroke:none
     classDef key fill:#4285df,fill-opacity:0.16,stroke:#4285df
     classDef vrf fill:#23ad8b,fill-opacity:0.16,stroke:#23ad8b
+    classDef ver fill:#d99a2b,fill-opacity:0.16,stroke:#d99a2b
     classDef zero fill:#94a3b8,fill-opacity:0.12,stroke:#94a3b8
     class b,b1,b2,b3,b4 slotLabel
     class keyHead,keyTail key
     class vrfHead,vrfTail vrf
+    class version ver
     class zero1,zero3,zero4 zero
 ```
 
-The last 16 bytes of slot `B + 1` are not used and stay zero.
+The last byte of slot `B + 1` holds the validator version that the key belongs to, now always `PQ_VALIDATOR_VERSION`, 3 ([consensus-specs, Izar, "Validator versions"][izar-validator-versions]):
 
-A key holds a leanXMSS public key if its slot `B + 3` is zero, and a BLS public key otherwise. The staking module keeps no other record of migration. The rule holds for both kinds of keys:
+- For a migrated key, the verifier passes the version from the proven record to `setLeanXMSSKey`.
+- For a new key, the staking module writes `PQ_VALIDATOR_VERSION` at upload. The consensus layer gives this version to every validator created by a deposit ([consensus-specs, Izar, `get_validator_from_deposit`][izar-validator-from-deposit]).
+- For a key that is not migrated, the byte is zero, as now. This means only that no version is stored: on the consensus layer, such a validator has a version from 0 to 3.
 
-- `setLeanXMSSKey` zeroes slots `B + 3` and `B + 4` of a migrated key.
-- The upload of a new key does not write these slots, and they are already zero: removing a key clears all five of its slots, as now.
+So a key holds a leanXMSS public key if its stored version is not zero, and a BLS public key otherwise. The staking module keeps no other record of migration.
+
+Slots `B + 3` and `B + 4` of a leanXMSS public key are zero. `setLeanXMSSKey` clears them for a migrated key. The upload of a new key does not write them, and they are already zero: removing a key clears all five of its slots, as now.
 
 The staking module does not store the signature of a new key.
 
 #### Key functions
 
-A staking module tops up only a key that holds a leanXMSS public key: it reverts a top-up for a key whose slot `B + 3` is not zero.
+A staking module tops up only a key that holds a leanXMSS public key: it reverts a top-up for a key whose stored version is zero.
 
 ```solidity
-/// @notice Writes the proven leanXMSS public key and VRF root of a deposited key in place of its
-///         BLS public key, and zeroes slots `B + 3` and `B + 4`. Reverts if the key is not deposited
-///         or its slot `B + 3` is already zero.
+/// @notice Writes the proven leanXMSS public key, VRF root and validator version of a deposited key
+///         in place of its BLS public key, and zeroes slots `B + 3` and `B + 4`. Reverts if the
+///         key is not deposited, if it already has a stored version, or if `version` is zero.
 /// @dev Only the holder of `LEANXMSS_VERIFIER_ROLE` can call it.
 function setLeanXMSSKey(
     uint256 nodeOperatorId,
     uint256 keyIndex,
     bytes calldata leanXMSSKey,
-    bytes calldata vrfRoot
+    bytes calldata vrfRoot,
+    uint8 version
 ) external;
 
 /// @return keys leanXMSS public keys, 40 bytes each, in key order.
@@ -191,7 +197,7 @@ function getVRFRoots(uint256 nodeOperatorId, uint256 startIndex, uint256 keysCou
 
 `getSigningKeys` keeps its ABI. It changes its format at the upgrade, since the staking module does not know the date of the migration fork. `getVRFRoots` takes the same arguments and returns the roots in the same order. `setLeanXMSSKey` emits `LeanXMSSKeySet` with the node operator ID and the key index.
 
-Slot `B + 3` decides what the getters return for a key:
+The stored version decides what the getters return for a key:
 
 ![How a key getter chooses what to return](./assets/lip-49/getters_choice.svg)
 
@@ -271,7 +277,11 @@ A fork that changes the beacon state containers or the version of existing valid
 
 **Why the verifier compares 40 bytes.** `getSigningKeys` returns the first 40 bytes of a stored BLS public key, so the staking module needs no separate getter for BLS public keys. Nobody can feasibly find a second valid BLS public key with the same first 40 bytes and sign a deposit for it. The migration fork relies on the same 40 bytes to tell validators without a registration apart.
 
-**Why `B + 3` marks a leanXMSS public key.** A stored BLS public key keeps its deposit signature in `B + 2` to `B + 4`, and a valid signature is never zero there. The layout of a leanXMSS public key leaves `B + 3` and `B + 4` empty. So the staking module tells the two layouts apart with no extra storage, and the zeroed slots refund gas. A BLS public key with a zero signature in `B + 3` would read as a leanXMSS public key, but no validator could have been created with such a signature.
+**Why the staking modules store the validator version.** The version shows directly what kind of key the slots hold. It shares slot `B + 1` with the key and the VRF root, so it takes no extra storage write, and a getter needs no extra storage read to check it. A BLS public key fills only the first 16 bytes of slot `B + 1`, and the staking modules have always written the rest as zero. So every BLS public key already in storage reads as version zero, and the upgrade changes no stored key.
+
+A future fork may add a validator version with another kind of key. The stored version then tells the kinds apart, with no new proof for the keys already stored. It describes the stored key, not the current state of the validator: if a later fork changes the version of existing validators, the stored one does not follow.
+
+**Why `setLeanXMSSKey` clears `B + 3` and `B + 4`.** A leanXMSS public key does not use these slots. Clearing them removes the old deposit signature and refunds gas.
 
 **Why consumers use derived keys during the migration.** A wrong EL-initiated request is ignored and costs only its fee, so the consumers need no on-chain check of migration. Top-ups are the exception: the staking module refuses one for a key that is not migrated. The deposit contract of [LIP-50][lip-50] also rejects a key that names no validator, so no ETH is lost. But the check in the staking module does not depend on that contract, and it also stops top-ups of validators without a registration, which exit at the migration fork.
 
@@ -354,6 +364,7 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 [cs-heze]: https://github.com/ethereum/consensus-specs/tree/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/heze
 [cs-izar]: https://github.com/ethereum/consensus-specs/tree/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/izar
 [izar-upgrade-validators]: https://github.com/ethereum/consensus-specs/blob/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/izar/fork.md#new-upgrade_validators_to_izar
+[izar-validator-from-deposit]: https://github.com/ethereum/consensus-specs/blob/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/izar/beacon-chain.md#modified-get_validator_from_deposit
 [izar-validator-versions]: https://github.com/ethereum/consensus-specs/blob/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/izar/beacon-chain.md#validator-versions
 [izar-legacy-pubkey]: https://github.com/ethereum/consensus-specs/blob/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/izar/beacon-chain.md#new-is_legacy_pubkey
 [izar-legacy-xmss-pubkey]: https://github.com/ethereum/consensus-specs/blob/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/izar/beacon-chain.md#new-compute_legacy_xmss_pubkey
