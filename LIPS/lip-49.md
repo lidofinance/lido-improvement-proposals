@@ -136,7 +136,7 @@ A migrated key and a new key have the same layout. Each row shows one 32-byte sl
 block-beta
     columns 5
     b["Slot B"]       keyHead["leanXMSS public key<br/>First 32 bytes"]:4
-    b1["B + 1"]  keyTail["Public key<br/>Last 8 bytes"] vrfHead["VRF root<br/>First 8 bytes"] validatorIndex["Validator index<br/>16 bytes"]:2
+    b1["B + 1"]  keyTail["Public key<br/>Last 8 bytes"] vrfHead["VRF root<br/>First 8 bytes"] zero1["Zero<br/>16 bytes"]:2
     b2["B + 2"]  vrfTail["VRF root<br/>Last 32 bytes"]:4
     b3["B + 3"]  zero3["Zero"]:4
     b4["B + 4"]  zero4["Zero"]:4
@@ -144,14 +144,14 @@ block-beta
     classDef slotLabel fill:none,stroke:none
     classDef key fill:#4285df,fill-opacity:0.16,stroke:#4285df
     classDef vrf fill:#23ad8b,fill-opacity:0.16,stroke:#23ad8b
-    classDef idx fill:#94a3b8,fill-opacity:0.12,stroke:#94a3b8
+    classDef zero fill:#94a3b8,fill-opacity:0.12,stroke:#94a3b8
     class b,b1,b2,b3,b4 slotLabel
     class keyHead,keyTail key
     class vrfHead,vrfTail vrf
-    class validatorIndex,zero3,zero4 idx
+    class zero1,zero3,zero4 zero
 ```
 
-What the validator index field is for is [an open question](#known-issues).
+The last 16 bytes of slot `B + 1` are not used and stay zero.
 
 A key holds a leanXMSS public key if its slot `B + 3` is zero, and a BLS public key otherwise. The staking module keeps no other record of migration. The rule holds for both kinds of keys:
 
@@ -314,7 +314,6 @@ A caller can only store a key that the beacon state holds, and a stored key neve
   - an upload stores a new key in the layout of [Key storage](#key-storage);
   - Lido deposits and tops up only through its deposit contract ([Failure Modes](#failure-modes));
   - that contract, [EIP-8394][eip-8394], rejects a key that is already used. No Lido contract maps a leanXMSS public key back to a Lido key, so this replaces the duplicate check.
-- **Open question: the validator index field.** The layout reserves 16 bytes of slot `B + 1` for a validator index. It is not yet defined who writes this field, when, and what reads it. `setLeanXMSSKey` does not receive the index, although the verifier knows it, and a new key has no validator index at upload.
 - **The format of `getSigningKeys` changes at the upgrade.** Off-chain tools that read keys must handle 40-byte keys from then on. No getter returns the full BLS public key after the upgrade. It remains in the `SigningKeyAdded` events of the staking modules. Between the migration fork and the upgrade, the staking modules still return BLS public keys, which name no validator. In this window, Lido cannot exit or consolidate validators ([LIP-46][lip-46]).
 - **Staking modules without `BaseModule`.** The verifier reads keys only through `BaseModule`. Validators of other staking modules are expected to exit or be consolidated before the migration fork.
 - **Key rotation.** A proven key stays valid only while a validator cannot change its key. If a later fork adds key rotation, the staking modules need a way to update a proven key.
