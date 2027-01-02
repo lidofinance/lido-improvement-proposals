@@ -23,7 +23,7 @@ This proposal lets anyone prove the leanXMSS public key of each registered valid
 - A new contract, `ForkStateRoots`, shared by all staking modules. Anyone can save two state roots in it once, right after the migration fork: the last one before the fork and the first one after it.
 - A new contract, `LeanXMSSKeysVerifier`, one for each staking module. After the migration fork, it proves that a validator index held a key's BLS public key before the fork, and which registered leanXMSS public key the index holds after it. It proves every key against the two saved state roots.
 - `BaseModule` ([LIP-33][lip-33]) stores the proven key of each registered validator, and returns only leanXMSS public keys from its upgrade on: the stored key, or the derived key. This LIP defines how it stores and returns every leanXMSS public key, including the new keys of [LIP-50][lip-50].
-- The prover tool that already sends CL proofs to the Verifier contracts of the staking modules ([LIP-33][lip-33]) also sends these proofs.
+- The prover tool that already sends CL proofs to the Verifier contracts of the staking modules ([LIP-33][lip-33]) also saves the two state roots and sends these proofs.
 - The Lido oracles find Lido validators through a map of validator indices until every registered key is proven.
 
 ## Motivation
@@ -157,7 +157,7 @@ The verifier then calls `setLeanXMSSKey` on the staking module with the public k
 | Not migrated | The BLS public key and the start of its deposit signature, as now | The rest of the deposit signature |
 | Migrated or new | The leanXMSS public key, the VRF root and the validator version | Zero |
 
-A migrated key and a new key have the same layout. Each row shows one 32-byte slot, with the most significant byte on the left:
+A migrated key and a new key have the same layout. Each row of the diagram shows one 32-byte slot, with the most significant byte on the left:
 
 ```mermaid
 block-beta
@@ -276,7 +276,7 @@ The details of these upgrades are the subject of other LIPs.
 
 ### Unused BLS public keys
 
-An unused key is uploaded to a staking module before migration fork but not deposited. At the core upgrade, no staking module may hold an unused BLS public key. Lido cannot deposit such a key after the migration fork, and it would block the seed deposits of its staking module until it is removed ([LIP-50][lip-50]).
+An unused key is uploaded to a staking module before the migration fork but not deposited. At the core upgrade, no staking module may hold an unused BLS public key. Lido cannot deposit such a key after the migration fork, and it would block the seed deposits of its staking module until it is removed ([LIP-50][lip-50]).
 
 | Staking module | State in January 2027 | Before the migration fork |
 |---|---|---|
@@ -373,7 +373,7 @@ A caller can only store a key that the beacon state holds, and a stored key neve
 - **Dependencies on LIP-50.** New keys and deposits after the migration fork are the subject of [LIP-50][lip-50]. This LIP needs three things from it:
   - an upload stores a new key in the layout of [Key storage](#key-storage);
   - Lido deposits and tops up only through its deposit contract ([Failure Modes](#failure-modes));
-  - that contract, [EIP-8394][eip-8394], rejects a key that is already used. No Lido contract maps a leanXMSS public key back to a Lido key, so this replaces the duplicate check.
+  - an upload reverts if its leanXMSS public key is already used in any staking module. No Lido contract maps a leanXMSS public key back to a Lido key, so this LIP adds no duplicate check of its own. The deposit contract, [EIP-8394][eip-8394], rejects a key that is already deposited, or preregistered with other data.
 - **The format of `getSigningKeys` changes at the upgrade.** Off-chain tools that read keys must handle 40-byte keys from then on. No getter returns the full BLS public key after the upgrade. It remains in the `SigningKeyAdded` events of the staking modules. Between the migration fork and the upgrade, the staking modules still return BLS public keys, which name no validator. In this window, Lido cannot exit or consolidate validators ([LIP-46][lip-46]).
 - **Staking modules without `BaseModule`.** The verifier reads keys only through `BaseModule`. Validators of other staking modules are expected to exit or be consolidated before the migration fork.
 - **Key rotation.** A proven key stays valid only while a validator cannot change its key. If a later fork adds key rotation, the staking modules need a way to update a proven key.
@@ -390,7 +390,7 @@ A caller can only store a key that the beacon state holds, and a stored key neve
 
 **Informative.**
 
-- [EIP-8394: Post-Quantum Deposit System Contract][eip-8394] (draft, at `861b5dd7`)
+- [EIP-8394: Post-Quantum Deposit System Contract][eip-8394] (draft, at `834d4536`)
 - [EIP-8588: Disable Post-Quantum Material Registration][eip-8588] (draft, at `61e1cfdc`)
 - [LIP-30: Triggerable Withdrawals Framework][lip-30]
 - [LIP-34: CircuitBreaker — Programmable panic layer][lip-34]
@@ -409,7 +409,7 @@ Copyright and related rights waived via [CC0](https://creativecommons.org/public
 <!-- Pinned versions of the sources. A new version of a source changes only the hashes in this block and in Links. -->
 
 [eip-4788]: https://eips.ethereum.org/EIPS/eip-4788
-[eip-8394]: https://github.com/ethereum/EIPs/blob/861b5dd7720095df8d9c6aa527ff1a2f1fe8ebe7/EIPS/eip-8394.md
+[eip-8394]: https://github.com/ethereum/EIPs/blob/834d4536261eb6841218316a77bae1df6e192173/EIPS/eip-8394.md
 [eip-8588]: https://github.com/ethereum/EIPs/blob/61e1cfdca08dbe8e153f0faa9e1955c13dd15be9/EIPS/eip-8588.md
 [cs-heze]: https://github.com/ethereum/consensus-specs/tree/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/heze
 [cs-izar]: https://github.com/ethereum/consensus-specs/tree/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/izar
