@@ -5,14 +5,14 @@ status: WIP
 author: George Avsetsin
 discussions-to: TBD
 created: 2026-12-18
-updated: 2026-12-20
+updated: 2027-01-02
 ---
 
 # LIP-50. Post-Quantum Deposits for Lido Core
 
-> **Work in progress.** Ethereum has yet to finalize the deposit contract and consensus rules for Izar. This LIP assumes the preregistration extension to [EIP-8394](https://eips.ethereum.org/EIPS/eip-8394) proposed in [Ethereum PR #12968](https://github.com/ethereum/EIPs/pull/12968). It also assumes that the consensus layer will credit a top-up submitted immediately after finalization.
+> **Work in progress.** Ethereum has yet to finalize the deposit contract and consensus rules for Izar. This LIP follows the drafts of [EIP-8394 at `861b5dd7`](https://github.com/ethereum/EIPs/blob/861b5dd7720095df8d9c6aa527ff1a2f1fe8ebe7/EIPS/eip-8394.md), [EIP-8591 (System Registry)](https://github.com/ethereum/EIPs/pull/13053) and the [Izar consensus specification at `96c24f0b`](https://github.com/ethereum/consensus-specs/blob/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/izar/beacon-chain.md).
 >
-> This draft assumes that validator keys have already migrated from BLS to XMSS. It leaves the migration procedure to [LIP-49](./lip-49.md).
+> This draft assumes that validator keys have already migrated from BLS to XMSS. It leaves the migration procedure and the storage of XMSS keys in staking modules to [LIP-49](./lip-49.md).
 
 ## Simple Summary
 
@@ -24,7 +24,7 @@ Ethereum now protects deposits from front-running, so Lido no longer needs the D
 
 ## Motivation
 
-[EIP-8394](https://eips.ethereum.org/EIPS/eip-8394) proposes a new deposit contract for Ethereum's transition to post-quantum signatures. Lido Core must adopt it at Izar to continue funding new and existing validators.
+[EIP-8394](https://eips.ethereum.org/EIPS/eip-8394) proposes a new deposit contract for Ethereum's transition to post-quantum signatures. After Izar, the consensus layer credits no deposits from the current contract and [refunds them](https://github.com/ethereum/consensus-specs/blob/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/izar/beacon-chain.md#modified-apply_parent_execution_payload) to the withdrawal address instead, as long as the execution layer still forwards them. Lido Core must adopt the new contract to continue funding new and existing validators. Ethereum may deploy it at Izar or in a later fork.
 
 The new contract would protect deposits from front-running at the protocol level, allowing Lido to retire the Deposit Security Module (DSM) and its supporting off-chain infrastructure.
 
@@ -45,38 +45,53 @@ The transition of stVaults to post-quantum validator keys and signatures is outs
 
 ### Ethereum deposit contract
 
-The deposit contract proposed in [EIP-8394](https://eips.ethereum.org/EIPS/eip-8394) separates validator registration from top-ups. It tracks registered public keys and prevents the same key from being registered twice.
+The deposit contract proposed in [EIP-8394](https://eips.ethereum.org/EIPS/eip-8394) separates validator registration from top-ups. It tracks registered public keys in a separate system contract, the [System Registry](https://github.com/ethereum/EIPs/pull/13053), and prevents the same key from being registered twice.
+
+The contract starts closed. Until the fork that activates it opens it, preregistration, finalization and top-ups all revert.
 
 #### Validator registration
 
-A single transaction can register and fund a new validator. For delegated staking, the proposed [preregistration extension](https://github.com/ethereum/EIPs/pull/12968) lets a staking pool split this process into two steps.
+A single transaction can register and fund a new validator. For delegated staking, preregistration lets a staking pool split this process into two steps.
 
 1. **Preregistration.** The contract checks that the public key is `unused`, verifies the operator's XMSS signature and stores a commitment to the signed data. The key becomes `preregistered`. This step requires no ETH and sends no request to the consensus layer.
-2. **Finalization.** Anyone can fund the key by supplying the original signed data and choosing the deposit amount. The contract checks the data against the commitment and marks the key `occupied`. It no longer needs the operator's signature.
+2. **Finalization.** Anyone can fund the key by supplying the original signed data and choosing the deposit amount. The contract checks the data against the commitment and marks the key `admitted`. It no longer needs the operator's signature.
 
 This two-step process protects staking pools from deposit front-running. If someone registers the key first, the pool's preregistration fails before it sends any ETH. Once the pool preregisters the key, nobody can change the withdrawal address or other signed settings.
 
 #### Validator top-ups
 
-Only keys marked `occupied` in the deposit contract can receive top-ups. This includes the XMSS keys of existing validators, which the execution layer adds to the registry as it forwards [EIP-8483 registration requests](https://eips.ethereum.org/EIPS/eip-8483) before Izar. Since a top-up leaves the registration unchanged, the contract accepts the public key and the amount without verifying a signature.
+Only keys marked `admitted` can receive top-ups. This includes the migrated XMSS keys of existing validators, which the activating fork adds to the System Registry before it opens the deposit contract. Since a top-up leaves the registration unchanged, the contract accepts the public key and the amount without verifying a signature.
 
-#### Deposit contract interface
+#### Deposit contract calls
 
-The following pseudocode describes the operations used throughout this LIP. Amounts are in gwei.
+The deposit contract has no Solidity functions. A caller sends a one-byte tag followed by the fields of the call, without ABI encoding. Lido uses three calls that change a key's status or fund it.
+
+| Call | Tag | Fields after the tag | ETH sent | Key status before | Key status after |
+| --- | --- | --- | --- | --- | --- |
+| Preregistration | `0x0b` | [Signed record](#key-requirements), proof of possession | None | `unused` | `preregistered` |
+| Finalization | `0x0c` | The same signed record, amount | Equal to the amount | `preregistered` | `admitted` |
+| Top-up | `0x09` | XMSS public key, amount | Equal to the amount | `admitted` | `admitted` |
+
+The amount is an 8-byte little-endian number in gwei. A call reverts if the key has a different status or if any other check fails.
+
+A fourth call, with the tag `0x81` and no fields, returns how many more validator payments the contract accepts in the current block.
+
+#### Key status
+
+The deposit contract keeps the status of each key in the System Registry. Anyone can read the registry, and `StakingRouter` reads it directly with this function:
 
 ```solidity
-enum KeyStatus { Unused, Preregistered, Occupied }
-
-function preregister(bytes calldata record, bytes calldata proof) external;
-
-function finalizePreregistration(
-    bytes calldata record, uint256 amount
-) external payable;
-
-function topUp(bytes calldata pubkey, uint256 amount) external payable;
-
-function keyStatus(bytes calldata pubkey) external view returns (KeyStatus);
+// System Registry
+function getValue(bytes32 key) external view returns (bytes32 value);
 ```
+
+The `key` argument is `keccak256(VALIDATOR_KEY_DOMAIN ‖ XMSS public key)`, where `VALIDATOR_KEY_DOMAIN` is `keccak256("PQ validator key occupancy v1")`. The returned value gives the status.
+
+| Returned value | Key status |
+| --- | --- |
+| Zero | `unused` |
+| First byte is `0x02` | `preregistered` |
+| First byte is `0x01` | `admitted` |
 
 ### Validator key management
 
@@ -90,20 +105,20 @@ For each validator, the node operator generates a [leanXMSS](https://eips.ethere
 
 To prepare the key for upload, the operator combines these values with the deposit settings returned by `StakingRouter.getDepositSettings(moduleId)`.
 
-The resulting 120-byte registration record has the following format.
+The resulting 108-byte registration record has the following format.
 
 | Field in signing order | Size | Provided by |
 | --- | --- | --- |
 | XMSS public key | 40 bytes | Node operator |
 | VRF root | 40 bytes | Node operator |
-| Withdrawal address | 32 bytes | `StakingRouter` |
-| Max effective balance | 8 bytes | Staking module |
+| Withdrawal address | 20 bytes | `StakingRouter` |
+| Max effective balance, in gwei, little-endian | 8 bytes | Staking module |
 
-The operator signs this record with the validator's private key. The signature serves as a proof of possession and binds the registration to the chain and the deposit contract. The deposit amount is chosen at finalization and is not part of the signed record.
+The operator signs this record with the validator's private key. The signature serves as a proof of possession and binds the registration to the chain. It is valid only for preregistration, not for a direct deposit. The deposit amount is chosen at finalization and is not part of the signed record.
 
 #### Deposit settings
 
-`StakingRouter` supplies the same `WithdrawalVault` address for all Lido Core modules. The 32-byte field in the registration record contains this 20-byte address.
+`StakingRouter` supplies the same `WithdrawalVault` address for all Lido Core modules.
 
 The validator's max effective balance (MaxEB) sets the threshold for automatic partial withdrawals. Once the validator reaches MaxEB, Ethereum can send any excess balance to `WithdrawalVault`. The staking module also uses MaxEB to calculate top-up capacity.
 
@@ -115,7 +130,7 @@ Each module validates and stores MaxEB once, during initialization or the [upgra
 | CSM `0x02` | 2,048 ETH |
 | CMv2 | 8,192 ETH |
 
-`StakingRouter.getDepositSettings(moduleId)` returns the last 40 bytes of the [signed record](#key-requirements). Upload tools can append these bytes directly to the public key and VRF root.
+`StakingRouter.getDepositSettings(moduleId)` returns the last 28 bytes of the [signed record](#key-requirements). Upload tools can append these bytes directly to the public key and VRF root.
 
 ```solidity
 // StakingRouter
@@ -129,12 +144,12 @@ function getMaxEffectiveBalance() external view returns (uint64); // gwei
 
 #### Key upload and preregistration
 
-Staking modules preregister validator keys with Ethereum's deposit contract during upload. An upload succeeds only if the deposit contract accepts every key in the batch. Preregistration requires no ETH and remains available while `DepositGateway` is paused.
+Staking modules preregister validator keys with Ethereum's deposit contract during upload. An upload succeeds only if the deposit contract accepts every key in the batch. Preregistration requires no ETH and remains available while `DepositGateway` is paused. Uploads revert until Ethereum opens the deposit contract.
 
 The ABI of `addValidatorKeysETH`, `addValidatorKeysStETH` and `addValidatorKeysWstETH` stays the same. Upload tools must change how they encode two arguments, which the onboarding gates forward unchanged.
 
 - `publicKeys` contains one 80-byte pair per validator, with the 40-byte XMSS public key followed by its 40-byte VRF root.
-- `signatures` contains one proof of possession per key, in the same order. All proofs in a batch must be nonempty and have the same length.
+- `signatures` contains one proof of possession per key, in the same order. All proofs in a batch must be nonempty and have the same length, currently 2,264 bytes in EIP-8394.
 
 The module requires exactly `80 × keysCount` bytes in `publicKeys`. Legacy BLS uploads contain only 48 bytes per key, so they always revert before preregistration.
 
@@ -163,8 +178,8 @@ sequenceDiagram
     M->>R: preregisterValidatorKeys(maxEB, keysAndRoots, proofs)
     R->>R: Verify caller and check batch format
     loop For each key
-        R->>R: Check the key and VRF root<br/>and build the 120-byte record
-        R->>D: preregister(record, proof) with 0 ETH
+        R->>R: Check the key and VRF root<br/>and build the 108-byte record
+        R->>D: Preregistration call: record, proof, no ETH
         D->>D: Check that the key is unused,<br/>verify the signature and preregister the key
     end
     R-->>M: Batch preregistered
@@ -175,52 +190,11 @@ If any call fails, the transaction rolls back all preregistrations and bond chan
 
 **Events.** The ABI of `SigningKeyAdded` and `SigningKeyRemoved` stays the same, but indexers must now expect a 40-byte XMSS public key in `pubkey` instead of a 48-byte BLS key. Neither event includes the VRF root.
 
-#### Key storage and retrieval
+#### Key storage
 
-For each new validator, the module stores the XMSS public key and VRF root. Together with the [deposit settings](#deposit-settings), these fields let the router reconstruct the signed record for the seed deposit. The module does not store the signature.
+For each new validator, the module stores the XMSS public key and VRF root, but not the signature. Together with the [deposit settings](#deposit-settings), these fields let the router reconstruct the signed record for the seed deposit.
 
-The operator ID and key index still determine the first storage slot `B`. A new record uses three of the five slots previously allocated to a BLS key and its signature. The module leaves the last two slots untouched. Each row below shows one 32-byte slot, with the most significant byte on the left.
-
-```mermaid
-block-beta
-    columns 5
-    b["Slot B"]       keyHead["XMSS public key<br/>First 32 bytes"]:4
-    b1["B + 1"]  keyTail["Public key<br/>Last 8 bytes"] vrfHead["VRF root<br/>First 8 bytes"] validatorIndex["Validator index<br/>16 bytes"]:2
-    b2["B + 2"]  vrfTail["VRF root<br/>Last 32 bytes"]:4
-
-    classDef slotLabel fill:none,stroke:none
-    classDef key fill:#4285df,fill-opacity:0.16,stroke:#4285df
-    classDef vrf fill:#23ad8b,fill-opacity:0.16,stroke:#23ad8b
-    classDef idx fill:#94a3b8,fill-opacity:0.12,stroke:#94a3b8
-    class b,b1,b2 slotLabel
-    class keyHead,keyTail key
-    class vrfHead,vrfTail vrf
-    class validatorIndex idx
-```
-
-`getSigningKeys` keeps its ABI and returns concatenated 40-byte XMSS public keys for both migrated and new validators. `getVRFRoots` accepts the same range and returns one 40-byte root per key in the same order. For validators that had already exited at migration, the stored VRF root may be 40 zero bytes.
-
-```solidity
-// Staking module
-function getSigningKeys(
-  uint256 nodeOperatorId,
-  uint256 startIndex,
-  uint256 keysCount
-) external view returns (bytes memory keys);
-
-function getVRFRoots(
-  uint256 nodeOperatorId,
-  uint256 startIndex,
-  uint256 keysCount
-) external view returns (bytes memory roots);
-
-// Removed
-// function getSigningKeysWithSignatures(
-//   uint256 nodeOperatorId,
-//   uint256 startIndex,
-//   uint256 keysCount
-// ) external view returns (bytes memory keys, bytes memory signatures);
-```
+[LIP-49](./lip-49.md#key-storage) defines the storage layout, which is the same for migrated and new validators, and the methods that return the stored keys and VRF roots.
 
 #### Vetting and unvetting
 
@@ -396,9 +370,9 @@ function obtainDepositData(uint256 depositsCount)
 
 The router limits the batch to the smaller of `maxKeys` and the number of 32 ETH deposits the [deposit budget](#shared-deposit-limit) covers. If the limit is zero, the transaction reverts before key selection.
 
-The module returns the selected public keys and VRF roots as 80-byte pairs in allocation order, together with the module's MaxEB. To finalize a preregistration, the router appends Lido's withdrawal address and MaxEB to the pair to reconstruct the 120-byte registration record.
+The module returns the selected public keys and VRF roots as 80-byte pairs in allocation order, together with the module's MaxEB. To finalize a preregistration, the router appends Lido's withdrawal address and MaxEB to the pair to reconstruct the 108-byte registration record.
 
-**Deposit execution.** The router withdraws the total amount from Lido in a single call and checks each key's status in Ethereum's deposit contract to determine how to send the 32 ETH.
+**Deposit execution.** The router withdraws the total amount from Lido in a single call and checks each [key's status](#key-status) in Ethereum's System Registry to determine how to send the 32 ETH.
 
 ```mermaid
 sequenceDiagram
@@ -407,6 +381,7 @@ sequenceDiagram
     participant L as Lido
     participant R as StakingRouter
     participant M as Staking module
+    participant S as Ethereum<br/>System Registry
     participant D as Ethereum<br/>deposit contract
 
     Bot->>G: deposit(moduleId, maxKeys) via EDF
@@ -421,32 +396,32 @@ sequenceDiagram
     R->>L: withdrawDepositableEther(32 ETH × count, count)
     L->>R: receiveDepositableEther()
     loop Each selected key
-        R->>D: keyStatus(pubkey)
-        D-->>R: Key status
+        R->>S: getValue(key)
+        S-->>R: Value with the key status
         alt Preregistered
             R->>R: Reconstruct registration record
-            R->>D: finalizePreregistration(record, amount) with 32 ETH
-        else Occupied
-            R->>D: topUp(pubkey, amount) with 32 ETH
+            R->>D: Finalization call: record, amount, 32 ETH
+        else Admitted
+            R->>D: Top-up call: public key, amount, 32 ETH
         else Unused
             R->>R: Revert transaction
         end
     end
 ```
 
-**Third-party finalization.** If someone else finalizes the preregistration first, the key is `occupied` on Ethereum but still unused in Lido. The router sends the full 32 ETH through `topUp`, even if the module disables regular top-ups. Lido counts this payment as a seed. The [external contribution](#security-considerations) affects Lido's reported balance like a donation.
+**Third-party finalization.** If someone else finalizes the preregistration first, the key is `admitted` on Ethereum but still unused in Lido. The router sends the full 32 ETH with a top-up call, even if the module disables regular top-ups. Lido counts this payment as a seed. The [external contribution](#security-considerations) affects Lido's reported balance like a donation.
 
-**Ethereum's per-block limits.** Ethereum limits initial deposits and top-ups separately. A seed batch can use both quotas because the payment method depends on each key's status at execution. The router relies on Ethereum's deposit contract to enforce both limits. If either quota is exceeded, the entire batch reverts and the Depositor Bot can retry with a smaller batch.
+**Ethereum's per-block limits.** Ethereum's deposit contract accepts at most 64 validator payments per block. Initial deposits and top-ups share this limit, and payments from all senders count towards it. Preregistrations do not. The router relies on the deposit contract to enforce the limit. If a batch exceeds the remaining capacity, the entire batch reverts and the Depositor Bot can retry with a smaller batch. The bot can [read the remaining capacity](#deposit-contract-calls) from the deposit contract.
 
 #### Top-ups
 
-Modules that support top-ups can fund validators that have already received a seed deposit from Lido, including migrated validators. A top-up can follow a seed deposit in the same block without waiting for validator activation or submitting a consensus-layer proof.
+Modules that support top-ups can fund validators that have already received a seed deposit from Lido, including migrated validators. A top-up can follow a seed deposit in the same block without waiting for validator activation or submitting a consensus-layer proof. The consensus layer [processes deposits in order](https://github.com/ethereum/consensus-specs/blob/96c24f0bf94be8d38c7e116b8fa94e05d41c4e95/specs/izar/beacon-chain.md#modified-process_pending_deposits), so it creates the validator before it credits the top-up.
 
 **Key selection and allocation.** The Depositor Bot submits operator IDs, key indices and per-key limits through `DepositGateway`. The router calculates the [deposit budget](#shared-deposit-limit) and passes it to the staking module through `allocateDeposits`.
 
 The module applies the existing allocation rules using its configured [MaxEB](#deposit-settings) to calculate the remaining capacity of each key. It returns the XMSS public keys from storage together with their allocated amounts.
 
-**Deposit execution.** The router checks the allocations against the per-key limits and the deposit budget. It withdraws the total amount from Lido in a single call and sends each positive allocation to Ethereum's deposit contract using `topUp`. Each payment requires only the public key and the amount.
+**Deposit execution.** The router checks the allocations against the per-key limits and the deposit budget. It withdraws the total amount from Lido in a single call and sends each positive allocation to Ethereum's deposit contract with a top-up call. Each payment requires only the public key and the amount.
 
 ```mermaid
 sequenceDiagram
@@ -470,8 +445,8 @@ sequenceDiagram
     R->>L: withdrawDepositableEther(totalAmount, 0)
     L->>R: receiveDepositableEther()
     loop Each positive allocation
-        R->>D: topUp(pubkey, amountGwei) with allocated ETH
-        D->>D: Check that the key is occupied
+        R->>D: Top-up call: public key, amount, allocated ETH
+        D->>D: Check that the key is admitted
     end
 ```
 
@@ -511,7 +486,7 @@ In both cases, the original operator must replace the affected key. Operators sh
 
 **External funding.** Anyone can fund a preregistered validator before Lido does. This does not change the withdrawal address or MaxEB. Once Lido makes its seed deposit, the external contribution is effectively a donation to the protocol and is accounted for as additional rewards.
 
-**Deposit quota front-running.** A third party can exhaust Ethereum's remaining deposit or top-up capacity in a block, causing the Depositor Bot's transaction to revert. The bot should use a private relay that excludes reverting transactions to avoid unnecessary gas costs.
+**Deposit quota front-running.** A third party can exhaust Ethereum's shared capacity for deposits and top-ups in a block, causing the Depositor Bot's transaction to revert. The bot should use a private relay that excludes reverting transactions to avoid unnecessary gas costs.
 
 **Depositor failure or compromise.** An unavailable Depositor Bot stops both deposit operations. A compromised bot can influence stake distribution and submit incorrect top-up limits, but cannot supply arbitrary public keys or redirect withdrawals. The designated pauser can suspend deposits through `CircuitBreaker`, and the EDF delegation contract owner can revoke the compromised delegate immediately.
 
@@ -528,7 +503,7 @@ All existing upgradeable contracts retain their proxy addresses and upgrade perm
 | Contract | Change |
 | --- | --- |
 | `DepositGateway` | New non-upgradeable contract replacing the DSM. |
-| `StakingRouter` | New implementation supporting Ethereum's new deposit contract and the shared deposit limit. |
+| `StakingRouter` | New implementation supporting Ethereum's new deposit contract and System Registry, and the shared deposit limit. |
 | `CSModule` (both `0x01` and `0x02` instances) and `CuratedModule` | New implementations supporting XMSS keys and preregistration, with MaxEB initialized separately for each module. |
 | `ConsolidationGateway` | New non-upgradeable deployment without the DSM pause check, preserving existing permissions and rate limit parameters. |
 | `LidoLocator` | New implementation referencing the new deposit and consolidation gateways. |
