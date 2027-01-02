@@ -20,7 +20,7 @@ This proposal lets anyone prove the leanXMSS public key of each registered valid
 
 **Scope.** This LIP changes these parts of the protocol:
 
-- A new contract, `LeanXMSSKeysVerifier`, one for each staking module. After the migration fork, it proves that a validator index held a key's BLS public key before the fork, and which registered leanXMSS public key the index holds after it.
+- A new contract, `LeanXMSSKeysVerifier`, one for each staking module. After the migration fork, it proves that a validator index held a key's BLS public key before the fork, and which registered leanXMSS public key the index holds after it. It proves every key against two state roots that anyone can save in it once, right after the fork.
 - `BaseModule` ([LIP-33][lip-33]) stores the proven key of each registered validator, and returns only leanXMSS public keys from its upgrade on: the stored key, or the derived key. This LIP defines how it stores and returns every leanXMSS public key, including the new keys of [LIP-50][lip-50].
 - The prover tool that already sends CL proofs to the Verifier contracts of the staking modules ([LIP-33][lip-33]) also sends these proofs.
 - The Lido oracles find Lido validators through a map of validator indices until every registered key is proven.
@@ -50,12 +50,14 @@ The registration contract does not tell the sender whether the consensus layer a
 
 After the migration fork, a prover proves the leanXMSS public key of every deposited key whose validator registered:
 
-1. In a state before the migration fork, the validator at index `i` holds the BLS public key that the staking module stores for the key. The first 40 bytes of the two keys are compared, which is enough to identify the key ([Rationale](#rationale)).
-2. In a state after the migration fork, the validator at index `i` holds leanXMSS public key `K`, and its version is `PQ_VALIDATOR_VERSION`. The migration fork gives this version only to a validator with its own registration ([consensus-specs, Izar, `upgrade_validators_to_izar`][izar-upgrade-validators]).
+1. In the state of the last block before the migration fork, the validator at index `i` holds the BLS public key that the staking module stores for the key. The first 40 bytes of the two keys are compared, which is enough to identify the key ([Rationale](#rationale)).
+2. In the state of the first block after the migration fork, the validator at index `i` holds leanXMSS public key `K`, and its version is `PQ_VALIDATOR_VERSION`. The migration fork gives this version only to a validator with its own registration ([consensus-specs, Izar, `upgrade_validators_to_izar`][izar-upgrade-validators]).
 
 The migration fork keeps every validator at its index, an index never passes to another validator, and a validator's BLS public key never changes before the fork. So the index links the two records, and `K` is the key's leanXMSS public key. The staking module stores `K`, its VRF root and the validator version in place of the BLS public key. The key is then migrated.
 
 After the migration fork, nothing changes a validator's public key. So a key is proven once, and the proof stays valid.
+
+The verifier saves the state roots of these two blocks once. Every proof is made against them, so anyone can prepare the proofs of all keys right after the fork and send them later, when gas is cheap.
 
 From its upgrade on, a staking module returns a leanXMSS public key for every key: the stored key of a migrated or new key, and the derived key of the stored BLS public key otherwise. A key whose BLS public key is still stored belongs to a validator without a registration, which has the derived key and exits at the migration fork, or to a registered validator whose key is not proven yet. [Consumers](#consumers) and [Oracles](#oracles) describe how such keys are used.
 
@@ -69,9 +71,38 @@ This LIP uses these terms:
 
 ### LeanXMSSKeysVerifier
 
-Each staking module has its own verifier, as it has its own `Verifier` ([LIP-33][lip-33], [staking-modules, `Verifier`][sm-verifier]), which the verifier follows. It is not upgradable, keeps its configuration as immutable values and generalized indices as constants, and holds the generalized indices of both layouts, `GI_*_PRE_IZAR` and `GI_*`, as `Verifier` does around `GLOAS_SLOT`. Its immutable values are `WITHDRAWAL_ADDRESS` (the address of `WithdrawalVault`), `FIRST_SUPPORTED_SLOT` (the first slot of the layout of `GI_*_PRE_IZAR`), `MIGRATION_FORK_SLOT`, `CAPELLA_SLOT` (the first slot of Capella, from which `historical_summaries` accumulate), and `MODULE` (the address of its staking module).
+Each staking module has its own verifier, as it has its own `Verifier` ([LIP-33][lip-33], [staking-modules, `Verifier`][sm-verifier]). It is not upgradable and keeps its configuration as immutable values: `WITHDRAWAL_ADDRESS` (the address of `WithdrawalVault`), `MIGRATION_FORK_SLOT` (the first slot of the migration fork), and `MODULE` (the address of its staking module). Its constants are the generalized indices of a validator record in the two states, `GI_*_PRE_IZAR` for the state before the fork and `GI_*` for the state after it.
 
-A proof starts from a `RecentHeaderWitness`: a beacon block header after the migration fork and the timestamp for which the [EIP-4788][eip-4788] contract returns its root. The verifier checks that root against the header, and proves the records after the fork against the header's state root. It proves a block before the migration fork with a `HistoricalHeaderWitness`, through `historical_summaries` of the recent state, and proves the records before the fork against that block's state root.
+#### Fork state roots
+
+Anyone can save the two state roots, in one call for both:
+
+```solidity
+/// @notice Saves the state roots of the last block before the migration fork and of the first block
+///         after it. Reverts if they are already saved.
+/// @param rootsTimestamp timestamp for which the EIP-4788 contract returns the root of `headers[0]`
+/// @param headers consecutive beacon block headers, the newest first. The last one is the last block
+///        before the migration fork, and the one before it is the first block after the fork.
+function saveForkStateRoots(uint64 rootsTimestamp, BeaconBlockHeader[] calldata headers) external;
+
+/// @notice The saved state roots, zero until they are saved.
+function preForkStateRoot() external view returns (bytes32);
+function postForkStateRoot() external view returns (bytes32);
+```
+
+The verifier checks that:
+
+- The [EIP-4788][eip-4788] contract returns the root of `headers[0]` for `rootsTimestamp`.
+- The parent root in each header is the root of the next header in the list.
+- The last header has a slot before `MIGRATION_FORK_SLOT`, and every other header has a slot at or after it. There are at least two headers.
+
+It then saves the state roots of the last two headers and emits `ForkStateRootsSaved` with the slots and the state roots of both blocks. A block has one parent, so only one pair of blocks passes these checks, whoever calls the method. Missed slots around the fork do not matter.
+
+Usually two headers are enough. The EIP-4788 contract returns the root of the parent of the block at the given timestamp, and has no entry for a slot without an execution payload. If the payload of the block that follows the first block after the fork is missing, the caller starts from a later block and adds the headers in between.
+
+The EIP-4788 contract keeps only the last 8191 roots, so the call must come within about a day after the fork. A pause of the verifier does not stop it.
+
+#### Key proofs
 
 ```solidity
 /// @dev As in `Verifier`: a validator record before the migration fork.
@@ -91,28 +122,23 @@ struct IzarValidatorWitness {
 }
 
 struct KeyWitness {
-    ValidatorWitness preForkValidator;   // the record in the state of preForkBlock
-    IzarValidatorWitness validator;      // the record in the recent state, at the same index
-}
-
-struct ProcessKeysInput {
-    RecentHeaderWitness recentBlock;         // after the migration fork
-    HistoricalHeaderWitness preForkBlock;    // before the migration fork
-    KeyWitness[] keys;
+    ValidatorWitness preForkValidator;   // the record in the last state before the migration fork
+    IzarValidatorWitness validator;      // the record in the first state after it, at the same index
 }
 
 /// @notice Proves the registered leanXMSS public keys of deposited keys of `MODULE`
-///         and stores them in `MODULE`.
-function processKeysProof(ProcessKeysInput calldata data) external;
+///         and stores them in `MODULE`. Reverts if the fork state roots are not saved.
+function processKeysProof(KeyWitness[] calldata keys) external;
 ```
 
-The recent block is at or after `MIGRATION_FORK_SLOT`. The block before the fork can be any block before `MIGRATION_FORK_SLOT`, from `FIRST_SUPPORTED_SLOT`, in which the validators exist. The verifier reaches the block before the fork only through `historical_summaries`, so the block must be in a completed period of 8192 slots. The prover picks a block from such a period. Every such block proves the same link between a BLS public key and an index ([Overview](#overview)). One call proves many keys against the same two blocks.
+The verifier proves `preForkValidator` against the saved state root before the fork, and `validator` against the saved state root after it. A call needs no block header and does not read the EIP-4788 contract. One call proves many keys.
 
 For each key, the verifier first reads the key from `getSigningKeys` by the node operator ID and the key index. If it equals the public key of the record after the fork, the verifier skips it: the key is already migrated, or its validator has no registration and nothing to prove. Otherwise, the verifier checks that:
 
 - The key equals the first 40 bytes of the BLS public key in the record before the fork.
 - The validator's withdrawal credentials before the fork hold the address of `WithdrawalVault`.
-- The record after the fork is the validator at the same index, and its execution address is `WithdrawalVault`.
+- Both records are in their states, at the same validator index.
+- The execution address of the record after the fork is `WithdrawalVault`.
 - The version of the record after the fork is `PQ_VALIDATOR_VERSION`, 3 ([consensus-specs, Izar, "Validator versions"][izar-validator-versions]). A validator without a registration has a lower version.
 
 The verifier then calls `setLeanXMSSKey` on the staking module with the public key, VRF root and version of the record after the fork. A front-run proof of one key of a batch then costs the batch only that key's gas.
@@ -231,11 +257,13 @@ Once the beacon state holds the key that the staking modules return for every ke
 
 ### Prover
 
-The existing prover tool gets one new proof type. After the core upgrade, it calls `processKeysProof` for every key deposited before the migration fork that no validator in the beacon state holds, in batches by staking module. Such a key belongs to a registered validator and is not proven yet.
+Right after the migration fork, the existing prover tool calls `saveForkStateRoots` on each verifier. It then builds the proofs from the two states. They do not expire, so it can prepare all of them before the core upgrade.
+
+After the core upgrade, it calls `processKeysProof` for every key deposited before the migration fork that no validator in the beacon state holds, in batches by staking module. Such a key belongs to a registered validator and is not proven yet. It can wait for a low gas price, but until a key is proven, its validator cannot get requests or top-ups ([Consumers](#consumers)).
 
 ### Deployment
 
-Once the fork epoch of the migration fork is set, a deployer deploys a verifier for each staking module, with `MIGRATION_FORK_SLOT` at its first slot. The core upgrade, a DAO vote that goes live after the migration fork, upgrades the staking modules, and each staking module grants `LEANXMSS_VERIFIER_ROLE` to its verifier. The vote registers each verifier in `CircuitBreaker` ([LIP-34][lip-34]) with the committee of its staking module, as for the `Verifier` of that staking module ([LIP-33][lip-33]). Proofs start after the upgrade.
+Once the fork epoch of the migration fork is set, a deployer deploys a verifier for each staking module, with `MIGRATION_FORK_SLOT` at its first slot. The verifiers must be deployed before the fork, so that the state roots can be saved in time. Saving them needs no role and no vote. The core upgrade, a DAO vote that goes live after the migration fork, upgrades the staking modules, and each staking module grants `LEANXMSS_VERIFIER_ROLE` to its verifier. The vote registers each verifier in `CircuitBreaker` ([LIP-34][lip-34]) with the committee of its staking module, as for the `Verifier` of that staking module ([LIP-33][lip-33]). Proofs start after the upgrade.
 
 The same upgrade must also upgrade the contracts that read keys from the staking modules:
 
@@ -273,11 +301,15 @@ A pause of a staking module stops uploads, while deposits and the removal of unu
 | `LeanXMSSKeysVerifier` | New contract | Not upgradable, no proxy |
 | Staking modules on `BaseModule` | New functions, event and role. `getSigningKeys` returns leanXMSS public keys. `getSigningKeysWithSignatures` is removed. | Their existing proxies, by a DAO vote |
 
-A fork that changes the beacon state containers or the version of existing validators takes a new verifier, which serves the layout before the migration fork, and both layouts around that fork's slot, as the staking modules did for Gloas. The DAO grants `LEANXMSS_VERIFIER_ROLE` to the new verifier and revokes it from the old one. The stored keys stay in the staking modules.
+A later fork needs no new verifier: the two states that the verifier proves against never change, whatever that fork does to the beacon state. If a verifier must be replaced for another reason, the new one copies the saved state roots from the old one in its constructor, since the EIP-4788 contract no longer has them. The DAO grants `LEANXMSS_VERIFIER_ROLE` to the new verifier and revokes it from the old one. The stored keys stay in the staking modules.
 
 ## Rationale
 
 **Why nothing before the migration fork.** A registration can change or be replaced by a fork-consolidation until Ethereum stops processing registrations, shortly before the fork ([EIP-8588][eip-8588]). Earlier proofs would have to follow every change, and later ones would have only a few days. The validator record after the fork is final, so one proof per key is enough.
+
+**Why the verifier saves two state roots.** Against a root from the EIP-4788 contract, a proof expires in about a day, and a state before the fork takes an extra proof through `historical_summaries`. Against saved roots, a proof never expires, is shorter, and needs no call to the EIP-4788 contract. So all proofs can be prepared at once and sent when gas is cheap. The last state before the fork holds more validators than any earlier one, and the first state after it already holds every registered key.
+
+**Why one call saves both roots.** The parent link between the two blocks proves that no block is between them. So the first caller cannot save another pair of blocks, and the method needs no role.
 
 **Why the validator index.** After the migration fork, the validator record no longer holds the BLS public key. The index is the only link between the record before the fork and the record after it.
 
@@ -308,13 +340,13 @@ The stored keys are correct only if these assumptions hold:
 - The EIP-4788 contract returns correct beacon block roots.
 - The generalized indices match the containers of the proven states.
 - Only a contract that checks proofs as this LIP describes holds `LEANXMSS_VERIFIER_ROLE`.
-- `historical_summaries` of a state after the migration fork commits to the states before it.
+- `MIGRATION_FORK_SLOT` is the first slot of the migration fork.
 - No fork moves a validator to another index, and only the migration fork changes a validator's public key.
 - The migration fork gives `PQ_VALIDATOR_VERSION` only to validators with their own registration.
 - The migration fork gives a validator without a registration the first 40 bytes of its BLS public key as its key, and a zero VRF root, as the staking modules return them.
 - A deposited key never moves to another key index in its staking module, and a staking module ID always points to the same module address.
 - No two deposited keys have the same BLS public key, and no two validators have BLS public keys with the same first 40 bytes.
-- Every validator of a deposited key is in the beacon state before the migration fork. Lido stops new validator deposits early enough for this.
+- Every validator of a deposited key is in the state of the last block before the migration fork. Lido stops new validator deposits early enough for this.
 
 ### Permissionless proofs
 
@@ -322,13 +354,15 @@ A caller can only store a key that the beacon state holds, and a stored key neve
 
 ## Failure Modes
 
+**Nobody saves the state roots in time.** About a day after the migration fork, the EIP-4788 contract no longer returns the roots that `saveForkStateRoots` needs. The verifier then cannot prove any key. This shows before the core upgrade, so the vote can use another verifier, which reaches the same two blocks through `historical_summaries`. Migration is delayed, and nothing is lost.
+
 **The prover is late after the migration fork.** Registered validators whose keys are not migrated wait longer for their requests and top-ups ([Consumers](#consumers)). Anyone can send the missing proofs.
 
 **A deposit goes through the old deposit contract after the migration fork.** The consensus layer refunds it to the withdrawal address, `WithdrawalVault` for Lido, whatever key the deposit names ([consensus-specs, Izar, `apply_parent_execution_payload`][izar-parent-payload]). This works only while the execution layer turns the deposits of the old contract into requests. Once it stops, the ETH stays locked in the old contract. The core upgrade moves every deposit path of Lido to the deposit contract of [LIP-50][lip-50].
 
 **The oracle release ships a wrong index map.** All oracle members use the same map, so they reach consensus on reports that miss or misplace the validators of unproven registered keys. The map can be checked against any state before the migration fork, and proofs make it unneeded key by key.
 
-**A wrong generalized index after an upgrade of the consensus layer.** Proofs revert, or a wrong proof passes. The committee of its staking module can pause the verifier through `CircuitBreaker`, and the DAO replaces it.
+**A verifier has a wrong generalized index.** Proofs revert, or a wrong proof passes. The committee of its staking module can pause the verifier through `CircuitBreaker`, and the DAO replaces it. The saved state roots do not depend on the indices, so the new verifier can copy them.
 
 ## Known Issues
 
